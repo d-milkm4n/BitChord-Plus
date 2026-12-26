@@ -7,11 +7,13 @@
 </p>
 
 <p align="center">
-  <strong>BitChord, plus karaoke that actually works on your phone — and a lot of community polish.</strong>
+  <strong>BitChord, plus karaoke that actually works on your phone, a real
+  Android Material You option — and a lot of community polish.</strong>
 </p>
 
 <p align="center">
-  <em>BitChord, más un karaoke que de verdad funciona en tu móvil — y mucho pulido de la comunidad.</em>
+  <em>BitChord, más un karaoke que de verdad funciona en tu móvil, la opción
+  Material You de Android — y mucho pulido de la comunidad.</em>
 </p>
 
 > **Unofficial fork.** BitChord + is a community fork of
@@ -51,6 +53,20 @@ giving up, it buffers smartly and lets you sing with the full band.
   **your own free Gemini API key**, stored only on your phone.
   No key is bundled with the app, and Smart Search works fully
   without one.
+
+### 🧊 Liquid Glass or Material You — your call
+BitChord + also focuses on giving Android users a real **Material
+You** option, next to the original Liquid Glass look:
+- One global style switch — Liquid Glass or Material You frosted,
+  tinted — across the player, Settings and the navigation bar.
+  Changing it also restyles the lock screen (which keeps its own
+  dedicated setting if you want it different).
+- Material You surfaces are frosted and tinted with dynamic colour
+  from the song's artwork or canvas, and the app can follow your
+  system Material You colours.
+- Expressive Material You lock screen: squircle card, wavy progress
+  bar, tonal pill buttons, a play button that morphs when paused,
+  and a frosted, translucent clock — all tinted by the song.
 
 ### 🎨 Explore, two ways
 - Monochromatic category cards with cut-out artists in duotone
@@ -97,7 +113,18 @@ The repository and the APK contain no keys.
 BitChord + is built by listening: feature requests, bug reports and
 translation help are welcome in
 [Issues](https://github.com/d-milkm4n/BitChord-Plus/issues).
-Discord and Reddit links will appear here once they exist.
+
+<p align="center">
+  <a href="https://github.com/d-milkm4n/BitChord-Plus"><img src="https://img.shields.io/badge/GitHub-BitChord%20%2B-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub — BitChord +" /></a>
+  <a href="#community"><img src="https://img.shields.io/badge/Discord-coming%20soon-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord — coming soon" /></a>
+  <a href="#community"><img src="https://img.shields.io/badge/Reddit-coming%20soon-FF4500?style=for-the-badge&logo=reddit&logoColor=white" alt="Reddit — coming soon" /></a>
+</p>
+
+<p align="center">
+  <em>Discord and Reddit are on their way — próximamente. The badges
+  above will link to the real server and subreddit as soon as they
+  exist.</em>
+</p>
 
 ## Credits & license
 

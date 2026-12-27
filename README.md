@@ -59,27 +59,32 @@ giving up, it buffers smartly and lets you sing with the full band.
 
 ### 🔎 Smart Search
 - Search "The Weeknd" and the artist comes first, not twenty songs.
-  Exact artist/album/song matches are ranked where you expect them.
+  Exact artist/album/song matches are ranked where you expect them,
+  including a live top result while you type.
 - Optional unified search: YouTube Music, your library and add-ons
   in one list, without duplicates.
-- Optional Gemini phrase search ("sad songs from the 2000s") using
+- Optional Gemini AI Smart Search ("sad songs from the 2000s") using
   **your own free Gemini API key**, stored only on your phone.
   No key is bundled with the app, and Smart Search works fully
   without one.
+- Minimal voice search, in the app's own Liquid Glass / Material You
+  style.
 
 ### 🧊 Liquid Glass or Material You — your call
-BitChord + also focuses on giving Android users a real **Material
-You** option, next to the original Liquid Glass look:
 - One global style switch — Liquid Glass or Material You frosted,
   tinted — across the player, Settings and the navigation bar.
   Changing it also restyles the lock screen (which keeps its own
   dedicated setting if you want it different).
+- Transparent menus, with equal sliders for both styles:
+  transparency/blur for Liquid Glass, opacity/tint/tonal contrast
+  for Material You — in Appearance, on the lock screen and for the
+  widgets, with the classic look as the default and a reset button.
 - Material You surfaces are frosted and tinted with dynamic colour
-  from the song's artwork or canvas, and the app can follow your
-  system Material You colours.
-- Expressive Material You lock screen: squircle card, wavy progress
-  bar, tonal pill buttons, a play button that morphs when paused,
-  and a frosted, translucent clock — all tinted by the song.
+  from the song's artwork or canvas, and Settings switches become
+  real Material You switches, colour and shape included.
+- Expressive Material You lock screen: squircle card, animated wavy
+  progress bar, tonal pill buttons and a frosted, translucent
+  clock — all tinted by the song.
 
 ### 🎨 Explore, two ways
 - Monochromatic category cards with cut-out artists in duotone
@@ -88,69 +93,74 @@ You** option, next to the original Liquid Glass look:
 - Mood symbols drawn in the original app's fine dashed-line style.
 
 ### 🔒 A lock screen you'll actually use
-- Liquid Glass or Material You frosted styles, tinted by the song.
-- Customizable shortcuts: flashlight, Now Playing, like, shuffle,
-  karaoke, or any app you choose.
+- Liquid Glass or Material You frosted styles, tinted by the song,
+  with every lock-screen menu matching the player.
+- Customizable shortcuts: flashlight, like, shuffle, karaoke,
+  Cast/AirPlay, or any app you choose. Transmit opens the output
+  menu straight from the lock screen, no unlocking.
 - Animated canvas with strict title+artist matching — never the
   wrong song's video.
 
-### ✨ Polish everywhere
-- Infinite autoplay queue, smoother AutoMix transitions.
-- Star or Spotify-style heart for "like", your choice.
-- Adjustable liquid-glass transparency and blur.
-- Spotify playlists in Home and search (opt-in).
+### 📱 Widgets (beta)
+- Renewed home-screen widgets — slim, wide and tall (with the
+  up-next queue) — in Liquid Glass or Material You, configured from
+  their own Settings category with a live preview of all three
+  sizes, using the song that's actually playing.
+- Real Liquid Glass on the widgets and their buttons: edge
+  refraction, fine chromatic aberration and a thin white border,
+  only when Liquid Glass is on.
+- Like and shuffle on every size; Spotify Canvas or Apple Music
+  animated artwork as the background, animated smoothly; progress
+  bar and play/pause always up to date.
+- Optional song-colour tint for the slim widget, like the mini
+  player pill.
+
+### 📸 Share to Stories
+- One Share button: a clean card over the Spotify Canvas or the
+  Apple Music animated cover, exported as real video so it actually
+  moves in Instagram — or an artwork gradient as an image.
+- The background follows your Canvas priority setting, the preview
+  moves like the final story, and a pinch-style slider sizes the
+  card and the BitChord + logo together.
+
+### 🏠 Home and albums, tidier
+- Tap any row title to open its full grid; hide podcasts (chip
+  included) and navigation-bar labels with one switch each.
+- Spotify-style video badge — only on songs with an **official**
+  music video, never lyrics or audio videos — plus switches to
+  hide the video and explicit badges.
+- Apple Music-style grey star next to an album's most-played
+  tracks, with its own hide switch.
+- Apple Music animated covers in the album view (never Canvas
+  there), and a song-colour tint for the mini player.
+
+### 🎬 Video, ambience and polish
+- The player background becomes the video itself, blurred live and
+  in sync; fullscreen by tapping or rotating, with the quality
+  button and the "Best part" pill fading away until you tap again.
+- Infinite autoplay queue and smoother AutoMix, with the mix point
+  marked on the progress bar ("Mixing").
+- Star or Spotify-style heart for "like", Cast or AirPlay icon,
+  Spotify playlists in Home and search (opt-in) — your choice.
+- App-icon picker with the fork's icons and all the original
+  BitChord icons, named in your language.
+- In-app update notice when a new BitChord + release is out.
 - Full translations: every new string ships in all supported
   languages, not just English and Spanish.
 
-### 🪟 Widgets, Liquid Glass or Material You
-- Renewed home-screen widgets in both styles, with their own
-  Settings section: style, opacity/tint/contrast sliders and a
-  live preview with the song that's actually playing.
-- Wide and tall widgets get Like and Shuffle shortcuts too, not
-  just the slim one.
-- Optional Spotify Canvas or Apple Music animated cover as the
-  widget background (Canvas first when it's enabled), with a
-  progress bar that actually moves.
-
-*Widgets renovados en Liquid Glass o Material You, con su propio
-apartado en Ajustes, vista previa en vivo con tu canción actual,
-Me gusta y Aleatorio también en los anchos y altos, y Canvas de
-Spotify o portada animada de Apple Music de fondo.*
-
-### 📸 Share to Stories, Spotify-style
-- One Share button, a beautiful card with the cover, title and
-  artist — and the Spotify Canvas exported as real video, not a
-  frozen frame.
-- Pinch-style slider to size the card and the BitChord + logo
-  together, keeping proportions.
-
-### 🎬 Video badges, like Spotify
-- Songs with a video get Spotify's little video badge everywhere:
-  Home, playlists and albums.
-- Settings switches to hide the video badge and the explicit badge.
-
-### 🎙️ Voice search
-- A minimal voice-search button, fully integrated in search.
-
-### 🫧 Sliders and switches that match your style
-- Opacity, tint and tonal-contrast sliders for both Liquid Glass
-  and Material You, in Appearance and on the lock screen.
-- Pick Material You and the Settings switches become real
-  Material You switches, colour and shape included.
-- Cast or AirPlay icon, your choice; Transmit opens the output
-  menu straight from the lock screen, no unlocking.
-- Apple Music animated covers in the album view too, hide
-  podcasts, hide navigation-bar labels, tint the mini player
-  with the song's colour.
-
-*Compartir en historias con Canvas en vídeo, distintivo de vídeo
-como Spotify, búsqueda por voz, sliders e interruptores Material
-You, Cast o AirPlay a elegir y portada animada en el álbum.*
+*En resumen: karaoke con stems reales en cualquier móvil, búsqueda
+inteligente, Liquid Glass o Material You con sliders iguales,
+Explorar en dos estilos, bloqueo y widgets (beta) renovados,
+historias con Canvas o portada animada en vídeo, distintivo solo
+para vídeos oficiales, estrellitas de populares como Apple Music
+y mucho pulido.*
 
 ## Install
 
 1. Download the latest APK from
-   [Releases](https://github.com/d-milkm4n/BitChord-Plus/releases).
+   [Releases](https://github.com/d-milkm4n/BitChord-Plus/releases),
+   or add this repo to [Obtainium](https://github.com/ImranR98/Obtainium)
+   with the button at the top.
 2. Install it on your Android phone. BitChord + installs alongside
    the original BitChord — your original app and data stay untouched.
 3. Updates install over previous BitChord + versions; no need to
@@ -161,10 +171,12 @@ You, Cast o AirPlay a elegir y portada animada en el álbum.*
 
 ## API keys
 
-Some optional features (Gemini phrase search) use **your own** API
-key, entered in Settings and stored encrypted on your device only.
-Nothing is sent anywhere except the phrase you type, to Google.
-The repository and the APK contain no keys.
+Some optional features use **your own** API key — Gemini AI Smart
+Search, and Last.fm sign-in — entered in Settings and stored only on
+your device. Each person uses their own key: the repository and the
+APK contain no keys, and nothing is sent anywhere except what the
+feature itself needs (your phrase to Google, your scrobbles to
+Last.fm).
 
 ## Community
 

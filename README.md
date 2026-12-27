@@ -139,6 +139,21 @@ translation help are welcome in
   exist.</em>
 </p>
 
+### 🪟 Widgets, Liquid Glass or Material You
+- Renewed home-screen widgets in both styles, with their own
+  Settings section: style, opacity/tint/contrast sliders and a
+  live preview with the song that's actually playing.
+- Wide and tall widgets get Like and Shuffle shortcuts too, not
+  just the slim one.
+- Optional Spotify Canvas or Apple Music animated cover as the
+  widget background (Canvas first when it's enabled), with a
+  progress bar that actually moves.
+
+*Widgets renovados en Liquid Glass o Material You, con su propio
+apartado en Ajustes, vista previa en vivo con tu canción actual,
+Me gusta y Aleatorio también en los anchos y altos, y Canvas de
+Spotify o portada animada de Apple Music de fondo.*
+
 ## Credits & license
 
 - Original app: [BitChord](https://github.com/TeamBitChord/BitChord)

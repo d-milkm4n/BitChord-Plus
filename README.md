@@ -16,6 +16,10 @@
   Material You de Android — y mucho pulido de la comunidad.</em>
 </p>
 
+<p align="center">
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/d-milkm4n/BitChord-Plus"><img src="https://img.shields.io/badge/Get_it_on-Obtainium-6A1B9A?style=for-the-badge" alt="Get it on Obtainium" /></a>
+</p>
+
 > **Unofficial fork.** BitChord + is a community fork of
 > [BitChord](https://github.com/TeamBitChord/BitChord) by
 > **TeamBitChord**. All credit for the original app goes to them.

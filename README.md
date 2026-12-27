@@ -102,6 +102,51 @@ You** option, next to the original Liquid Glass look:
 - Full translations: every new string ships in all supported
   languages, not just English and Spanish.
 
+### 🪟 Widgets, Liquid Glass or Material You
+- Renewed home-screen widgets in both styles, with their own
+  Settings section: style, opacity/tint/contrast sliders and a
+  live preview with the song that's actually playing.
+- Wide and tall widgets get Like and Shuffle shortcuts too, not
+  just the slim one.
+- Optional Spotify Canvas or Apple Music animated cover as the
+  widget background (Canvas first when it's enabled), with a
+  progress bar that actually moves.
+
+*Widgets renovados en Liquid Glass o Material You, con su propio
+apartado en Ajustes, vista previa en vivo con tu canción actual,
+Me gusta y Aleatorio también en los anchos y altos, y Canvas de
+Spotify o portada animada de Apple Music de fondo.*
+
+### 📸 Share to Stories, Spotify-style
+- One Share button, a beautiful card with the cover, title and
+  artist — and the Spotify Canvas exported as real video, not a
+  frozen frame.
+- Pinch-style slider to size the card and the BitChord + logo
+  together, keeping proportions.
+
+### 🎬 Video badges, like Spotify
+- Songs with a video get Spotify's little video badge everywhere:
+  Home, playlists and albums.
+- Settings switches to hide the video badge and the explicit badge.
+
+### 🎙️ Voice search
+- A minimal voice-search button, fully integrated in search.
+
+### 🫧 Sliders and switches that match your style
+- Opacity, tint and tonal-contrast sliders for both Liquid Glass
+  and Material You, in Appearance and on the lock screen.
+- Pick Material You and the Settings switches become real
+  Material You switches, colour and shape included.
+- Cast or AirPlay icon, your choice; Transmit opens the output
+  menu straight from the lock screen, no unlocking.
+- Apple Music animated covers in the album view too, hide
+  podcasts, hide navigation-bar labels, tint the mini player
+  with the song's colour.
+
+*Compartir en historias con Canvas en vídeo, distintivo de vídeo
+como Spotify, búsqueda por voz, sliders e interruptores Material
+You, Cast o AirPlay a elegir y portada animada en el álbum.*
+
 ## Install
 
 1. Download the latest APK from
@@ -138,21 +183,6 @@ translation help are welcome in
   above will link to the real server and subreddit as soon as they
   exist.</em>
 </p>
-
-### 🪟 Widgets, Liquid Glass or Material You
-- Renewed home-screen widgets in both styles, with their own
-  Settings section: style, opacity/tint/contrast sliders and a
-  live preview with the song that's actually playing.
-- Wide and tall widgets get Like and Shuffle shortcuts too, not
-  just the slim one.
-- Optional Spotify Canvas or Apple Music animated cover as the
-  widget background (Canvas first when it's enabled), with a
-  progress bar that actually moves.
-
-*Widgets renovados en Liquid Glass o Material You, con su propio
-apartado en Ajustes, vista previa en vivo con tu canción actual,
-Me gusta y Aleatorio también en los anchos y altos, y Canvas de
-Spotify o portada animada de Apple Music de fondo.*
 
 ## Credits & license
 

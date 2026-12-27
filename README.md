@@ -20,6 +20,15 @@
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/d-milkm4n/BitChord-Plus"><img src="https://img.shields.io/badge/Get_it_on-Obtainium-6A1B9A?style=for-the-badge" alt="Get it on Obtainium" /></a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/d-milkm4n/BitChord-Plus/releases"><img src="https://img.shields.io/github/v/release/d-milkm4n/BitChord-Plus?style=flat-square&color=e62117" alt="Latest release" /></a>
+  <a href="https://github.com/d-milkm4n/BitChord-Plus/releases"><img src="https://img.shields.io/github/downloads/d-milkm4n/BitChord-Plus/total?style=flat-square&color=e62117" alt="Downloads" /></a>
+  <a href="https://github.com/d-milkm4n/BitChord-Plus/stargazers"><img src="https://img.shields.io/github/stars/d-milkm4n/BitChord-Plus?style=flat-square&color=e62117" alt="Stars" /></a>
+  <img src="https://img.shields.io/badge/license-GPLv3-e62117?style=flat-square" alt="GPLv3" />
+  <img src="https://img.shields.io/badge/Android-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android" />
+  <img src="https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin" />
+</p>
+
 > **Unofficial fork.** BitChord + is a community fork of
 > [BitChord](https://github.com/TeamBitChord/BitChord) by
 > **TeamBitChord**. All credit for the original app goes to them.

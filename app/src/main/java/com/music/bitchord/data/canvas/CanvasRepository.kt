@@ -4,6 +4,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.durationMillis
+import com.music.bitchord.data.canvas.normalizeForMatch
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -51,7 +53,7 @@ object CanvasRepository {
      * it resolves a beat after the track starts. A miss reached without it is
      * therefore provisional; everything else is final.
      */
-    private class Entry(val artwork: CanvasArtwork?, val withAlbum: Boolean)
+    private class Entry(val artwork: CanvasArtwork?, val withAlbum: Boolean, val atMs: Long = System.currentTimeMillis())
 
     private val cache = object : LinkedHashMap<String, Entry>(CACHE_SIZE, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>) =
@@ -79,7 +81,11 @@ object CanvasRepository {
 
         val title = song.title.cleaned()
         val artist = song.artist.cleaned()
-        if (title.isBlank() || artist.isBlank()) return null
+        // Fork v9: never search on a placeholder artist. While the real
+        // credit is still loading the byline can read "Canción"/"Unknown
+        // artist", and a title-only search is how the wrong artist's canvas
+        // got in. Uncached, so the lookup runs again once the artist lands.
+        if (title.isBlank() || artist.isBlank() || artist.isPlaceholderArtist()) return null
 
         // Keyed on the track alone. The album is deliberately not part of
         // this: it arrives after the player opens, and keying on it made the
@@ -89,24 +95,35 @@ object CanvasRepository {
         val album = song.albumName
         val spotifyFirst = AppSettings.effectivePrioritizeSpotifyCanvas.value
         val spotifyDisabled = AppSettings.disableSpotifyCanvas.value
-        val key = cacheKey("song|${song.videoId}", spotifyFirst, spotifyDisabled)
+        // Keyed on song + normalised title + artist: a canvas settled under
+        // one credit can never be served for another.
+        val key = cacheKey(
+            "song|${song.videoId}|${title.normalizeForMatch()}|${artist.normalizeForMatch()}",
+            spotifyFirst, spotifyDisabled,
+        )
+        val wantDurationMs = song.durationMillis().takeIf { it > 0 }
 
         return resolve(key, album != null) {
-            if (spotifyFirst) {
-                firstHit(
-                    { if (AppSettings.disableSpotifyCanvas.value) null else SpotifyCanvas.search(title, artist, album) },
-                    { AppleMusicCanvas.search(title, artist, album) },
-                    { TidalCanvas.search(title, artist, album) },
-                    { CommunityCanvas.search(title, artist, album) },
-                ) { it.matches(title, artist, album) }
-            } else {
-                firstHit(
-                    { AppleMusicCanvas.search(title, artist, album) },
-                    { TidalCanvas.search(title, artist, album) },
-                    { CommunityCanvas.search(title, artist, album) },
-                    { if (AppSettings.disableSpotifyCanvas.value) null else SpotifyCanvas.search(title, artist, album) },
-                ) { it.matches(title, artist, album) }
-            }
+            suspend fun chain(withAlbum: String?): CanvasArtwork? =
+                if (spotifyFirst) {
+                    firstHit(
+                        { if (AppSettings.disableSpotifyCanvas.value) null else SpotifyCanvas.search(title, artist, withAlbum) },
+                        { AppleMusicCanvas.search(title, artist, withAlbum) },
+                        { TidalCanvas.search(title, artist, withAlbum) },
+                        { CommunityCanvas.search(title, artist, withAlbum) },
+                    ) { it.matches(title, artist, album, wantDurationMs) }
+                } else {
+                    firstHit(
+                        { AppleMusicCanvas.search(title, artist, withAlbum) },
+                        { TidalCanvas.search(title, artist, withAlbum) },
+                        { CommunityCanvas.search(title, artist, withAlbum) },
+                        { if (AppSettings.disableSpotifyCanvas.value) null else SpotifyCanvas.search(title, artist, withAlbum) },
+                    ) { it.matches(title, artist, album, wantDurationMs) }
+                }
+            // The album usually helps the catalogue searches land, but a
+            // localised or single-edition album name can also bury the hit;
+            // one retry without it before settling for a miss.
+            chain(album) ?: if (album != null) chain(null) else null
         }
     }
 
@@ -126,7 +143,7 @@ object CanvasRepository {
         val playing = cached(song)
         val title = song.title.cleaned()
         val artist = song.artist.cleaned()
-        if (title.isBlank() || artist.isBlank()) {
+        if (title.isBlank() || artist.isBlank() || artist.isPlaceholderArtist()) {
             return@coroutineScope playing?.let { mapOf(it.source to it) }.orEmpty()
         }
         val album = song.albumName ?: playing?.album
@@ -157,20 +174,41 @@ object CanvasRepository {
      * through the settling delay again to arrive back at the same clip.
      */
     fun cached(song: Song): CanvasArtwork? {
+        val title = song.title.cleaned()
+        val artist = song.artist.cleaned()
+        if (title.isBlank() || artist.isBlank() || artist.isPlaceholderArtist()) return null
         val key = cacheKey(
-            base = "song|${song.videoId}",
+            base = "song|${song.videoId}|${title.normalizeForMatch()}|${artist.normalizeForMatch()}",
             spotifyFirst = AppSettings.effectivePrioritizeSpotifyCanvas.value,
             spotifyDisabled = AppSettings.disableSpotifyCanvas.value,
         )
+        // Re-checked against the song as it stands now, not as it stood when
+        // the entry settled: a credit that loaded late must not inherit a
+        // canvas chosen without it.
         return synchronized(cache) { cache[key]?.artwork }
+            ?.takeIf { it.matches(title, artist, song.albumName, song.durationMillis().takeIf { d -> d > 0 }) }
             ?.takeUnless { AppSettings.disableSpotifyCanvas.value && it.source == CanvasSource.SPOTIFY }
     }
 
+    /** Byline placeholders shown while the real credit loads — not an artist. */
+    private fun String.isPlaceholderArtist(): Boolean =
+        normalizeForMatch() in PLACEHOLDER_ARTISTS
+
+    private val PLACEHOLDER_ARTISTS = setOf(
+        "unknown artist", "artista desconocido", "song", "cancion", "track",
+        "audio", "unknown", "desconocido",
+    )
+
     /**
-     * The canvas for a release, for the album page's header artwork.
+     * The animated cover for a release, for the album page's header artwork.
      *
-     * A separate lookup rather than the first track's: the services hang
-     * motion artwork off the album, so asking for it directly is both fewer
+     * Apple Music motion artwork only — Fork: the album cover must never
+     * play a Spotify Canvas (or any other source's clip); if Apple has no
+     * animated cover for the release, the still artwork stands. The player,
+     * lock screen, widget and Stories keep every source.
+     *
+     * A separate lookup rather than the first track's: Apple hangs motion
+     * artwork off the album, so asking for it directly is both fewer
      * requests and a better match than picking a song and hoping it sits on
      * the right edition.
      */
@@ -179,24 +217,31 @@ object CanvasRepository {
         val credit = artist.cleaned()
         if (name.isBlank() || credit.isBlank()) return null
 
-        val spotifyFirst = AppSettings.effectivePrioritizeSpotifyCanvas.value
-        val spotifyDisabled = AppSettings.disableSpotifyCanvas.value
-        return resolve(cacheKey("album|$name|$credit", spotifyFirst, spotifyDisabled), withAlbum = true) {
-            if (spotifyFirst) {
-                firstHit(
-                    { if (AppSettings.disableSpotifyCanvas.value) null else SpotifyCanvas.searchAlbum(name, credit) },
-                    { AppleMusicCanvas.searchAlbum(name, credit) },
-                    { TidalCanvas.searchAlbum(name, credit) },
-                    { CommunityCanvas.searchAlbum(name, credit) },
-                ) { it.matches(name, credit, name) }
-            } else {
-                firstHit(
-                    { AppleMusicCanvas.searchAlbum(name, credit) },
-                    { TidalCanvas.searchAlbum(name, credit) },
-                    { CommunityCanvas.searchAlbum(name, credit) },
-                    { if (AppSettings.disableSpotifyCanvas.value) null else SpotifyCanvas.searchAlbum(name, credit) },
-                ) { it.matches(name, credit, name) }
-            }
+        return resolve("album-apple|$name|$credit", withAlbum = true) {
+            firstHit(
+                { AppleMusicCanvas.searchAlbum(name, credit) },
+            ) { it.matches(name, credit, name) }
+        }
+    }
+
+    /**
+     * Apple's animated cover reached through one track of the album, for
+     * when the album lookup itself misses. Apple only, like
+     * [canvasForAlbum] — never a Spotify Canvas on the album page.
+     */
+    suspend fun animatedCoverForAlbumTrack(song: Song, album: String): CanvasArtwork? {
+        val title = song.title.cleaned()
+        val artist = song.artist.cleaned()
+        if (title.isBlank() || artist.isBlank() || artist.isPlaceholderArtist()) return null
+        val name = album.cleaned().ifBlank { song.albumName }
+        val wantDurationMs = song.durationMillis().takeIf { it > 0 }
+        return resolve(
+            "album-track-apple|${song.videoId}|${title.normalizeForMatch()}|${artist.normalizeForMatch()}",
+            withAlbum = name != null,
+        ) {
+            firstHit(
+                { AppleMusicCanvas.search(title, artist, name) },
+            ) { it.matches(title, artist, name, wantDurationMs) }
         }
     }
 
@@ -230,7 +275,14 @@ object CanvasRepository {
      * which is the one case worth spending a second round of requests on.
      */
     private fun Entry.reusable(withAlbum: Boolean): Boolean =
-        artwork != null || this.withAlbum || !withAlbum
+        // A hit is final. A miss only stands for a while: it may have been
+        // settled while a provider was down, a token was backing off, or
+        // before the listener signed in to Spotify — caching it for the
+        // whole session is how a Canvas that exists stays missing.
+        artwork != null ||
+            (System.currentTimeMillis() - atMs < MISS_TTL_MS && (this.withAlbum || !withAlbum))
+
+    private const val MISS_TTL_MS = 5L * 60 * 1000
 
     /**
      * The first source that answers with something that survives [accept].
@@ -264,11 +316,20 @@ object CanvasRepository {
      * nothing and matching against it rejects everything, so it comes off
      * before either. Same treatment as the lyrics lookup gives it.
      */
-    private fun String.cleaned(): String = replace(NOISE, " ")
+    private fun String.cleaned(): String = replace(FEATURE_PAREN, " ")
+        .replace(NOISE, " ")
         .substringBefore(" | ")
         .replace(Regex("\\s+"), " ")
         .trim()
         .ifBlank { this }
+
+    // "(con Flo Milli)" / "(com …)" / "(avec …)": YouTube Music localises
+    // the feature credit; catalogue services never carry it in the title,
+    // so searching or matching with it loses the Canvas.
+    private val FEATURE_PAREN = Regex(
+        """[\(\[]\s*(?:feat\.?|ft\.?|featuring|with|con|com|avec|mit|junto a)\b[^)\]]*[\)\]]""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val NOISE = Regex(
         """\((?:from|official|lyrical|video|audio)[^)]*\)|\[[^]]*]|""" +

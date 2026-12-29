@@ -829,6 +829,25 @@ class PlaybackService : MediaLibraryService() {
     private val karaokeMasks by lazy { KaraokeMasks(this) }
     private var karaokeTrack: TrackMasks? = null
     private var karaokeSilentTicks = 0
+
+    /**
+     * Fork v2 (slower phones separate below real time): while Karaoke is on,
+     * playback is held paused until enough masks are computed ahead of the
+     * playhead, and held again if that buffer drains, instead of playing the
+     * uncut original or dropping to vocals-only. [karaokeHeld] is true only
+     * while the pause is ours, so a user's own pause is never undone.
+     */
+    private var karaokeHeld = false
+    private var karaokeHoldBestBuffer = 0.0
+    private var karaokeHoldProgressAtMs = 0L
+    /** Track whose hold gave up (no mask progress); not held again until Karaoke is toggled. */
+    private var karaokeHoldSuppressedId: String? = null
+    /**
+     * Track whose buffer has reached the target once. Before that, any shortfall
+     * holds playback; after it, only draining under a low watermark does, so
+     * resuming doesn't immediately re-hold as the buffer starts draining.
+     */
+    private var karaokeBufferPrimedId: String? = null
     private var loudnessRetryJob: Job? = null
 
     /** The platform audio session currently advertised to system audio tools. */
@@ -882,14 +901,53 @@ class PlaybackService : MediaLibraryService() {
             karaokeTrack = null
             karaokeSongId = null
             karaokeMasks.stop()
+            // Turning Karaoke off while we hold the song paused lets it play.
+            if (karaokeHeld) {
+                karaokeHeld = false
+                exoPlayer.play()
+            }
+            karaokeHoldSuppressedId = null
+            karaokeBufferPrimedId = null
             return
         }
         val item = exoPlayer.currentMediaItem
-        if (karaokeSongId == null) karaokeSongId = item?.mediaId
+        if (karaokeSongId != item?.mediaId) {
+            // Fork v7: Karaoke is a session now, not one song. It stays on
+            // across track changes (the next track's stems prewarm during this
+            // one, and repeats come from the stem cache), so the user is not
+            // re-waiting the buffer hold on every song. The hold state is per
+            // track; the thread count is re-chosen per track from measured
+            // speeds, never mid-song.
+            karaokeSongId = item?.mediaId
+            karaokeBufferPrimedId = null
+            karaokeHoldSuppressedId = null
+            karaokeHeld = false
+            com.music.bitchord.playback.karaoke.KaraokeDevice.chooseThreads()
+        }
         active.levels = AppSettings.karaokeMix.value.stemLevels()
-        // Nothing for the next track: Karaoke goes off when it starts (see karaokeSongId),
-        // and its stems are the expensive part of the whole feature.
-        val (current, upcoming) = karaokeMasks.follow(item?.karaokeItem(exoPlayer.duration), null)
+        // Fork v6: real stems only. The masking cut survives solely as the
+        // invisible fallback for hardware that cannot run the stem model.
+        active.maskingFallback =
+            com.music.bitchord.playback.karaoke.KaraokeDevice.engine.value ==
+                com.music.bitchord.playback.karaoke.KaraokeDevice.Engine.Vocals
+        // Fork v7: the next track prewarms while this one plays, but only
+        // once this one's cushion is deep (KaraokeMasks enforces the order),
+        // so a karaoke session flows song to song instead of re-waiting.
+        val nextIndex = exoPlayer.nextMediaItemIndex
+        val nextItem = if (nextIndex != C.INDEX_UNSET && nextIndex in 0 until exoPlayer.mediaItemCount) {
+            exoPlayer.getMediaItemAt(nextIndex)
+        } else {
+            null
+        }
+        val (current, upcoming) = karaokeMasks.follow(
+            item?.karaokeItem(exoPlayer.duration),
+            nextItem?.karaokeItem(
+                // The next track's duration is not the player's yet; its
+                // metadata duration is close enough for window arithmetic,
+                // and the cache key re-derives from the real one on arrival.
+                nextItem.mediaMetadata.durationMs ?: C.TIME_UNSET,
+            ),
+        )
         karaokeTrack = current
         active.setSources(current, upcoming)
     }
@@ -929,14 +987,139 @@ class PlaybackService : MediaLibraryService() {
     private fun publishKaraoke() {
         val exoPlayer = player ?: return
         val track = karaokeTrack
-        track?.playheadAt(exoPlayer.currentPosition / 1000.0)
+        val positionSeconds = exoPlayer.currentPosition / 1000.0
+        track?.playheadAt(positionSeconds)
+        holdForKaraokeBuffer(exoPlayer, track, positionSeconds)
         // A tick or two of grace: the stage only reports once audio has been through it.
         karaokeSilentTicks = if (exoPlayer.isPlaying && !activeKaraoke().running) karaokeSilentTicks + 1 else 0
         AppSettings.karaokeStatus.value = when {
             track?.failed == true -> KaraokeStatus.Failed
             karaokeSilentTicks > 2 -> KaraokeStatus.NotOnThisOutput
-            track?.ready == true && !karaokeMasks.awaitingModel -> KaraokeStatus.Singing
+            track?.ready == true && !karaokeMasks.awaitingModel && !karaokeHeld -> KaraokeStatus.Singing
             else -> KaraokeStatus.Preparing
+        }
+    }
+
+    /**
+     * Fork v2's buffer hold, run on every Karaoke tick, sized adaptively since
+     * fork v6. Preparing slower than playback drains the buffer by
+     * remaining x (1 - speed) over the rest of the song, so that deficit — at
+     * the speed actually measured on this phone, this session first and the
+     * persisted estimate before any window lands — is the target, plus 10% and
+     * 2 s of heat margin, floored at 8 s and capped at 60 s. The margin is
+     * deliberately tight: the user reported no noticeable heating on the v5 at
+     * 4 threads, so there is thermal headroom, though one song is not a long
+     * session and the re-hold still covers a sustained slowdown. At the fork's
+     * Pixel's below 1x on a 180 s song that is ~40 s in hand (~49 s of waiting)
+     * instead of
+     * the old fixed quarter's 45 s (~56 s); if a session measures 0.87x the
+     * target falls to ~28 s (~32 s waiting) on its own, and a phone that keeps
+     * up waits only the floor. The re-hold below (buffer under 8 s once primed)
+     * is the fallback if heat slows preparation past the margin mid-song.
+     */
+    private fun holdForKaraokeBuffer(
+        exoPlayer: ExoPlayer,
+        track: TrackMasks?,
+        positionSeconds: Double,
+    ) {
+        if (track == null) return
+        val durationSeconds = exoPlayer.duration.takeIf { it > 0 }?.div(1000.0) ?: 0.0
+        val remaining = if (durationSeconds > 0) (durationSeconds - positionSeconds).coerceAtLeast(0.0) else 0.0
+        val buffered = track.bufferedAheadSeconds
+        // Fork v11.1, at the fork's request: one wait up front, then no
+        // re-pauses during the song, even if the first wait is longer.
+        // The target now covers the whole song's projected deficit at
+        // the pessimistic recent speed (slowest quartile, never above
+        // the mean), with a 30% safety factor plus 5 s, floored at 8 s
+        // and capped at 120 s so a long song can still prime fully.
+        // Below 1x that is ~50 s in hand on a 3-minute song
+        // (~61 s waiting, was ~49 s) and ~79 s on a 5-minute song
+        // (~98 s waiting). Cached/prewarmed songs skip this entirely by
+        // arriving full, so repeats still wait ~0.
+        val speed = (track.measuredSpeed
+            ?: com.music.bitchord.playback.karaoke.KaraokeDevice.speedEstimate
+            ?: 0.81).coerceIn(0.4, 1.5)
+        val planningSpeed = (track.planningSpeed ?: speed).coerceIn(0.4, 1.5)
+            .coerceAtMost(speed)
+        val target = if (remaining > 0) {
+            (remaining * (1.0 - planningSpeed).coerceAtLeast(0.0) * 1.30 + 5.0)
+                .coerceIn(8.0, 120.0)
+        } else {
+            45.0
+        }
+        // The lookahead must be able to reach the target: with a fixed
+        // 11 windows (~80 s) a long song's target could sit above what
+        // can ever be buffered, so the hold waited out its 75 s give-up,
+        // resumed, and re-held mid-song. Grow it to cover the target.
+        track.lookaheadWindows = maxOf(
+            TrackMasks.LOOKAHEAD_WINDOWS,
+            (kotlin.math.ceil(target / TrackMasks.STEP_SECONDS).toInt() + 2).coerceAtMost(24),
+        )
+        val enough = track.failed || track.ended ||
+            (remaining > 0 && buffered >= remaining - 0.5) || buffered >= target
+        val mediaId = exoPlayer.currentMediaItem?.mediaId
+        if (enough) {
+            if (mediaId != null) karaokeBufferPrimedId = mediaId
+            if (karaokeHeld) {
+                karaokeHeld = false
+                Log.i("KaraokeHold", "buffer ${"%.1f".format(buffered)}s of ${"%.1f".format(target)}s target at ${"%.2f".format(speed)}x: resuming")
+                exoPlayer.play()
+            }
+            return
+        }
+        if (karaokeHoldSuppressedId != null && karaokeHoldSuppressedId == mediaId) return
+        // Primed once: play on until the buffer is nearly gone, then re-hold.
+        // Fork v7 fix: the fixed 8-10 s watermark was crossed near the end of
+        // every song even when the buffer was exactly on plan (it ends the
+        // song at target-minus-deficit, a few seconds), guaranteeing a
+        // pointless re-hold in the last stretch. If what is buffered covers
+        // the projected deficit for the rest of the song, it will finish
+        // without pausing, watermark or not.
+        val projectedDeficit = remaining * (1.0 - planningSpeed).coerceAtLeast(0.0)
+        // Fork v11.1: no fixed low watermark any more. Once primed, the
+        // song plays on while the buffer covers the projected deficit
+        // for the rest of it with margin; the old ">= 10 s" clause let
+        // it drain to 10 s and then re-hold mid-song even when the
+        // shortfall was already predictable.
+        if (!karaokeHeld && karaokeBufferPrimedId != null &&
+            karaokeBufferPrimedId == mediaId &&
+            buffered >= projectedDeficit * 1.15 + 3.0
+        ) return
+        val now = SystemClock.elapsedRealtime()
+        if (!karaokeHeld) {
+            // Only hold a song that wants to play; a user's own pause is left
+            // alone and the masks simply build up behind it.
+            if (!exoPlayer.playWhenReady) return
+            karaokeHeld = true
+            karaokeHoldBestBuffer = buffered
+            karaokeHoldProgressAtMs = now
+            Log.i("KaraokeHold", "holding at ${"%.1f".format(positionSeconds)}s: " +
+                "buffer ${"%.1f".format(buffered)}s, target ${"%.1f".format(target)}s")
+            exoPlayer.pause()
+            return
+        }
+        // Still held. Fork v11.2: pressing play during the wait is the
+        // user cancelling Karaoke — turn it off and let the song play
+        // now, instead of pausing again for stems no longer wanted
+        // (fork was trapped paused). The hold itself paused with
+        // playWhenReady false, so true here can only be a fresh press.
+        // A long stretch with no new masks still gives up the hold
+        // rather than trapping the song paused forever.
+        if (exoPlayer.playWhenReady) {
+            karaokeHeld = false
+            Log.i("KaraokeHold", "play pressed during the wait: cancelling Karaoke, resuming")
+            AppSettings.karaokeEnabled.value = false
+            exoPlayer.play()
+            return
+        }
+        if (buffered > karaokeHoldBestBuffer + 0.5 || karaokeMasks.awaitingModel) {
+            karaokeHoldBestBuffer = maxOf(karaokeHoldBestBuffer, buffered)
+            karaokeHoldProgressAtMs = now
+        } else if (now - karaokeHoldProgressAtMs > 75_000L) {
+            karaokeHeld = false
+            karaokeHoldSuppressedId = mediaId
+            Log.w("KaraokeHold", "no mask progress for 75s at buffer ${"%.1f".format(buffered)}s: giving up the hold")
+            exoPlayer.play()
         }
     }
 
@@ -1819,6 +2002,22 @@ class PlaybackService : MediaLibraryService() {
                     delay(KARAOKE_TICK_MS)
                 }
                 AppSettings.karaokeStatus.value = KaraokeStatus.Off
+            }
+        }
+        // Fork v9: lyrics opened somewhere; warm the stem session early.
+        scope.launch {
+            AppSettings.karaokePrewarmRequests.collect { requests ->
+                if (requests > 0 && AppSettings.karaokeFeature.value &&
+                    !AppSettings.karaokeEnabled.value
+                ) {
+                    karaokeMasks.prewarm()
+                }
+            }
+        }
+        // Fork v7: the queue UI scrolled near the AutoPlay tail's end.
+        scope.launch {
+            AppSettings.autoplayRefillRequests.collect { requests ->
+                if (requests > 0) loadAutoplayForCurrentTrack(forceRefill = true)
             }
         }
         // A phone that can't run even the vocal model: off, and the button says why.
@@ -4392,14 +4591,24 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Tops the queue back up to [MAX_QUEUED_AUTOPLAY] AutoPlay-suggested tracks
-     * ahead of whatever is currently playing. Run on every track change rather
-     * than only once the queue runs dry, so a freshly played suggestion is
-     * replaced by a new one appended after the ones still waiting instead of
-     * everything arriving in one burst at the end of the queue.
+     * ahead of whatever is currently playing (fork v7: 60, so the queue reads
+     * as endless — the user scrolled to the bottom and found it cut at 10). Run on
+     * every track change, on queue-tail shrinkage and when the queue UI scrolls
+     * near its end ([forceRefill]).
+     *
+     * One radio batch rarely yields 60 fresh tracks (per-artist caps and
+     * de-duplication see to that), so batches chain: the first seeds from the
+     * playing track, later ones from the last AutoPlay track already queued,
+     * which walks the station forward instead of re-asking the same seed.
+     * Attempts and empty batches are capped and spaced, so a radio with
+     * nothing new left cannot turn into a request loop. In a party the target
+     * stays at [MAX_QUEUED_PARTY_AUTOPLAY]: the server owns that queue and its
+     * upcoming limit is not ours to raise.
      */
-    private fun loadAutoplayForCurrentTrack() {
+    private fun loadAutoplayForCurrentTrack(forceRefill: Boolean = false) {
         val exoPlayer = player ?: return
         if (isQueueUndoRestoring(exoPlayer)) return
+        if (autoplayLoadJob?.isActive == true) return
         val party = ListenTogether.state.value
         if (!autoplayEnabled(party) ||
             exoPlayer.repeatMode == Player.REPEAT_MODE_ALL ||
@@ -4412,6 +4621,7 @@ class PlaybackService : MediaLibraryService() {
         }
         val current = exoPlayer.currentMediaItem?.toSong() ?: return
         if (AppSettings.dontRepeatSuggestions.value) sessionSongHistory += current
+        val target = if (party.inParty) MAX_QUEUED_PARTY_AUTOPLAY else MAX_QUEUED_AUTOPLAY
         // In a party the server's queue is the one being topped up, and this
         // player's copy of it lags behind by however long reconcile is held off
         // — read from the copy, a batch that had already landed counted as
@@ -4419,18 +4629,14 @@ class PlaybackService : MediaLibraryService() {
         val queuedAutoplay = partyAutoplayWaiting(party, current.videoId)
             ?: (exoPlayer.currentMediaItemIndex + 1 until exoPlayer.mediaItemCount)
                 .count { exoPlayer.getMediaItemAt(it).fromAutoplay }
-        val needed = MAX_QUEUED_AUTOPLAY - queuedAutoplay
-        if (needed <= 0) return
-        if (autoplaySeed == current.videoId) return
+        if (target - queuedAutoplay <= 0) return
+        if (!forceRefill && autoplaySeed == current.videoId) return
         autoplaySeed = current.videoId
         autoplayLoadJob = scope.launch {
-            var remaining = needed
-            var emptyRefreshesRemaining = MAX_AUTOPLAY_EMPTY_REFRESHES
-            // Which song seeds the radio: this one first, then — when its radio
-            // has nothing new left — the songs before it, one further back each
-            // time, as the web player's watchdog does.
+            var attempts = 0
+            var emptyStreak = 0
             var seedBack = 0
-            while (isActive) {
+            while (isActive && attempts < MAX_AUTOPLAY_BATCHES && emptyStreak < MAX_AUTOPLAY_EMPTY_BATCHES) {
                 val activePlayer = player ?: return@launch
                 val activeParty = ListenTogether.state.value
                 if (!autoplayEnabled(activeParty) ||
@@ -4443,17 +4649,31 @@ class PlaybackService : MediaLibraryService() {
                 val queueSongs = (0 until activePlayer.mediaItemCount)
                     .map { activePlayer.getMediaItemAt(it).toSong() } +
                     activeParty.queue.items.takeIf { activeParty.inParty }.orEmpty().map { it.toSong() }
+                val waiting = partyAutoplayWaiting(activeParty, current.videoId)
+                    ?: (activePlayer.currentMediaItemIndex + 1 until activePlayer.mediaItemCount)
+                        .count { activePlayer.getMediaItemAt(it).fromAutoplay }
+                val remaining = target - waiting
+                if (remaining <= 0) return@launch
                 val existing = if (AppSettings.dontRepeatSuggestions.value) {
                     queueSongs + sessionSongHistory
                 } else {
                     queueSongs
                 }
-                val seedSong = if (seedBack == 0) {
-                    current
-                } else {
-                    val at = activePlayer.currentMediaItemIndex - seedBack
-                    if (at >= 0) activePlayer.getMediaItemAt(at).toSong() else current
+                // Seed: the playing track first, then the tail of the queue
+                // (walking the station forward), then — when a radio comes
+                // back empty — progressively earlier tracks, as before.
+                val tailSeed = (activePlayer.currentMediaItemIndex + 1 until activePlayer.mediaItemCount)
+                    .lastOrNull { activePlayer.getMediaItemAt(it).fromAutoplay }
+                    ?.let { activePlayer.getMediaItemAt(it).toSong() }
+                val seedSong = when {
+                    attempts == 0 -> current
+                    emptyStreak > 0 && seedBack > 0 -> {
+                        val at = activePlayer.currentMediaItemIndex - seedBack
+                        if (at >= 0) activePlayer.getMediaItemAt(at).toSong() else tailSeed ?: current
+                    }
+                    else -> tailSeed ?: current
                 }
+                attempts++
                 val result = loadAutoplayTracks(existing, seedSong, remaining)
                 val resolved = result.getOrElse {
                     TrackLog.w(
@@ -4472,12 +4692,9 @@ class PlaybackService : MediaLibraryService() {
                 ) {
                     return@launch
                 }
+                var added = 0
                 if (resolved.isNotEmpty()) {
                     if (latestParty.inParty) {
-                        // Do not mutate ExoPlayer directly here. The server's
-                        // state broadcast reconciles every device atomically,
-                        // including this one, and keeps the AutoPlay section
-                        // identical for all listeners.
                         val landed = topUpPartyAutoplay(current.videoId, resolved)
                         if (!landed) {
                             TrackLog.w(
@@ -4485,50 +4702,47 @@ class PlaybackService : MediaLibraryService() {
                                 "party did not take AutoPlay's tracks; releasing the seed to retry",
                                 about = current.videoId,
                             )
-                            // Nothing was queued, so these are still unheard and
-                            // must not be written off as already suggested.
                             autoplaySeed = null
                             return@launch
                         }
+                        added = resolved.size
                     } else {
                         // The queue may have changed while the radio request
-                        // was out — a station landing behind it is the usual
-                        // case — so check against what is queued now, not the
-                        // snapshot the batch was picked against.
+                        // was out, so check against what is queued now.
                         val queuedNow = (0 until latestPlayer.mediaItemCount)
                             .map { latestPlayer.getMediaItemAt(it).toSong() }
-                        val room = MAX_QUEUED_AUTOPLAY -
+                        val room = target -
                             (latestPlayer.currentMediaItemIndex + 1 until latestPlayer.mediaItemCount)
                                 .count { latestPlayer.getMediaItemAt(it).fromAutoplay }
                         val fresh = resolved
                             .filterNot { song -> queuedNow.any { QueueBuilder.isSameRecording(it, song) } }
                             .take(room.coerceAtLeast(0))
                         if (fresh.isNotEmpty()) latestPlayer.addMediaItems(fresh.map { it.toMediaItem() })
+                        added = fresh.size
                     }
                     if (AppSettings.dontRepeatSuggestions.value) sessionSongHistory += resolved
-                    return@launch
                 }
-
-                // Empty and failed responses used to leave [autoplaySeed]
-                // latched to this track, suppressing every later callback and
-                // leaving AutoPlay visibly on with no queue. While the current
-                // item is genuinely the end of the queue, make a delayed fresh
-                // request. Keep it bounded: a radio with no usable unique songs
-                // must not turn into a permanent background polling loop: it
-                // asks again every [AUTOPLAY_WATCHDOG_MS] only while this song
-                // plays at the end of the queue, and stops with it.
-                val at = latestPlayer.currentMediaItemIndex
-                if (at < 0 || at != latestPlayer.mediaItemCount - 1) return@launch
-                if (emptyRefreshesRemaining-- > 0) {
-                    delay(AUTOPLAY_EMPTY_REFRESH_DELAY_MS)
+                if (added > 0) {
+                    emptyStreak = 0
+                    seedBack = 0
                 } else {
-                    delay(AUTOPLAY_WATCHDOG_MS)
-                    // Paused: wait for play rather than asking on behalf of nobody.
-                    while (isActive && player?.playWhenReady == false) delay(AUTOPLAY_WATCHDOG_MS)
-                    // This song's radio came back with nothing new: seed from an earlier one.
-                    seedBack = if (at - (seedBack + 1) >= 0) seedBack + 1 else 0
+                    emptyStreak++
+                    seedBack++
+                    // Nothing new from this seed. While the current item is
+                    // genuinely the end of the queue, keep the old watchdog
+                    // behaviour bounded: a few spaced retries, then stop with
+                    // the song rather than polling forever.
+                    val at = latestPlayer.currentMediaItemIndex
+                    if (at < 0 || at != latestPlayer.mediaItemCount - 1) {
+                        if (emptyStreak >= MAX_AUTOPLAY_EMPTY_BATCHES) return@launch
+                    } else if (emptyStreak >= MAX_AUTOPLAY_EMPTY_BATCHES) {
+                        delay(AUTOPLAY_WATCHDOG_MS)
+                        while (isActive && player?.playWhenReady == false) delay(AUTOPLAY_WATCHDOG_MS)
+                        emptyStreak = 0
+                    }
                 }
-                remaining = MAX_QUEUED_AUTOPLAY
+                // Space the batches: filling 60 must not hammer the radio.
+                if (attempts < MAX_AUTOPLAY_BATCHES) delay(AUTOPLAY_BATCH_DELAY_MS)
             }
         }
     }
@@ -4568,7 +4782,7 @@ class PlaybackService : MediaLibraryService() {
                 val party = ListenTogether.state.value
                 val waiting = partyUpcomingAfter(party.queue, party.playback, currentId)
                 val waitingIds = waiting.mapTo(HashSet()) { it.videoId }
-                val room = MAX_QUEUED_AUTOPLAY - waiting.count { it.fromAutoplay }
+                val room = MAX_QUEUED_PARTY_AUTOPLAY - waiting.count { it.fromAutoplay }
                 val fresh = suggestions.filterNot { it.videoId in waitingIds }.take(room.coerceAtLeast(0))
                 if (fresh.isEmpty()) return@withContext true
                 ListenTogether.queueAdd(fresh.map { it.toPartyTrack(0L) })
@@ -4598,7 +4812,8 @@ class PlaybackService : MediaLibraryService() {
                 currentIndex = exoPlayer.currentMediaItemIndex,
                 itemCount = exoPlayer.mediaItemCount,
                 loadInProgress = autoplayLoadJob?.isActive == true,
-            ) && !(tailShrank && aheadNow < MAX_QUEUED_AUTOPLAY &&
+            ) && !(tailShrank && aheadNow <
+                (if (ListenTogether.state.value.inParty) MAX_QUEUED_PARTY_AUTOPLAY else MAX_QUEUED_AUTOPLAY) &&
                 autoplayEnabled(ListenTogether.state.value) &&
                 exoPlayer.repeatMode != Player.REPEAT_MODE_ALL &&
                 autoplayLoadJob?.isActive != true)
@@ -4915,10 +5130,8 @@ class PlaybackService : MediaLibraryService() {
         alreadyAudible: Boolean = false,
     ) {
         val exoPlayer = player ?: return
-        // Another song: Karaoke goes off, and [syncKaraoke] below takes the cut out.
-        if (AppSettings.karaokeEnabled.value && karaokeSongId != null && mediaItem?.mediaId != karaokeSongId) {
-            AppSettings.karaokeEnabled.value = false
-        }
+        // Fork v7: Karaoke stays on across songs (a session, with the next
+        // track prewarmed and repeats cached); [syncKaraoke] re-points it.
         syncKaraoke()
         syncBoundedContextCursor(exoPlayer, mediaItem)
         if (boundedContextWindow != null && !ListenTogether.state.value.inParty) {
@@ -7891,6 +8104,24 @@ class PlaybackService : MediaLibraryService() {
             isLiked = liked,
             canLike = canLike(exoPlayer.currentMediaItem),
             shuffleEnabled = QueueShuffle.enabled.value,
+            nextTitle = exoPlayer.nextMediaItemIndex.takeIf { it >= 0 }
+                ?.let { exoPlayer.getMediaItemAt(it).toSong()?.title }.orEmpty(),
+            nextArtist = exoPlayer.nextMediaItemIndex.takeIf { it >= 0 }
+                ?.let { exoPlayer.getMediaItemAt(it).toSong()?.artist }.orEmpty(),
+            afterTitle = exoPlayer.nextMediaItemIndex.takeIf { it >= 0 && it + 1 < exoPlayer.mediaItemCount }
+                ?.let { exoPlayer.getMediaItemAt(it + 1).toSong()?.title }.orEmpty(),
+            afterArtist = exoPlayer.nextMediaItemIndex.takeIf { it >= 0 && it + 1 < exoPlayer.mediaItemCount }
+                ?.let { exoPlayer.getMediaItemAt(it + 1).toSong()?.artist }.orEmpty(),
+            album = song.albumName,
+            progress = if (exoPlayer.duration > 0) {
+                (exoPlayer.currentPosition.toFloat() / exoPlayer.duration).coerceIn(0f, 1f)
+            } else {
+                0f
+            },
+            positionMs = reported.currentPosition.coerceAtLeast(0L),
+            advancing = playing == null && reported.isPlaying,
+            durationMs = reported.duration.coerceAtLeast(0L),
+            publishedAtMs = android.os.SystemClock.elapsedRealtime(),
         )
         MediaWidgetSnapshot.save(this, snapshot)
         MediaWidget.refresh(this)
@@ -12552,6 +12783,10 @@ class PlaybackService : MediaLibraryService() {
 
         /** Avoid hammering the radio endpoint while an empty AutoPlay queue heals. */
         const val AUTOPLAY_EMPTY_REFRESH_DELAY_MS = 2_000L
+        /** Fork v7: radio batches chained per top-up, and empty ones tolerated. */
+        const val MAX_AUTOPLAY_BATCHES = 12
+        const val MAX_AUTOPLAY_EMPTY_BATCHES = 3
+        const val AUTOPLAY_BATCH_DELAY_MS = 350L
 
         /** One quick fresh request first; then the watchdog below. */
         const val MAX_AUTOPLAY_EMPTY_REFRESHES = 1

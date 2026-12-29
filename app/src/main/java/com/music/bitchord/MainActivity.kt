@@ -158,6 +158,8 @@ import com.music.bitchord.data.model.isUnresolvedSpotify
 import com.music.bitchord.data.model.openableArtists
 import com.music.bitchord.data.model.UiState
 import com.music.bitchord.data.model.withoutVideos
+import com.music.bitchord.data.model.mentionsPodcasts
+import com.music.bitchord.data.model.withoutPodcasts
 import com.music.bitchord.data.model.UserPlaylist
 import com.music.bitchord.data.model.EntityType
 import com.music.bitchord.data.model.SearchHistoryEntity
@@ -258,6 +260,7 @@ import com.music.bitchord.download.MediaTagger
 import com.music.bitchord.download.DownloadTarget
 import com.music.bitchord.download.Downloads
 import com.music.bitchord.ui.components.BrowseActionsMenu
+import com.music.bitchord.ui.components.albumArtistFromSubtitle
 import com.music.bitchord.ui.components.BrowseTarget
 import com.music.bitchord.ui.components.ArtistPickerDialog
 import com.music.bitchord.ui.components.ConfirmationAlert
@@ -289,9 +292,12 @@ import com.music.bitchord.ui.components.FloatingBottomBar
 import com.music.bitchord.ui.components.GlassNavBar
 import com.music.bitchord.ui.components.floatingtabbar.rememberFloatingTabBarScrollConnection
 import com.music.bitchord.ui.components.FrostedTopBar
+import com.music.bitchord.ui.components.LastfmApiKeyAlert
 import com.music.bitchord.ui.components.LastfmLoginAlert
 import com.music.bitchord.ui.components.LocalAppBackdrop
 import com.music.bitchord.ui.components.LocalLiquidGlassEnabled
+import com.music.bitchord.ui.components.liquidGlass
+import com.music.bitchord.ui.components.LocalUiStyle
 import com.music.bitchord.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.bitchord.ui.components.backdrop.backdrops.layerBackdrop
 import com.music.bitchord.ui.components.backdrop.backdrops.rememberLayerBackdrop
@@ -343,6 +349,7 @@ import kotlinx.coroutines.CompletableDeferred
 import com.music.bitchord.ui.player.MixViewRequest
 import com.music.bitchord.ui.player.MusicVideoEngine
 import com.music.bitchord.ui.player.PlayerSheetMotion
+import com.music.bitchord.ui.player.StoryShareSheet
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.window.DialogWindowProvider
@@ -457,6 +464,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Fork v11.5: refresh a stale home-screen icon once, well after
+        // launch has completed (see AppIcon.refreshDesktopIconOnce).
+        window.decorView.postDelayed({ AppIcon.refreshDesktopIconOnce(this) }, 2_000)
         // Before the composition, so a cold launch from a widget's artwork has
         // the request already standing by the time BitChordApp first reads it.
         PlayerDeepLink.consume(intent)
@@ -468,6 +478,8 @@ class MainActivity : AppCompatActivity() {
             val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
             val highPerformance by AppSettings.highPerformanceMode.collectAsStateWithLifecycle()
             val liquidGlassEnabled by AppSettings.liquidGlass.collectAsStateWithLifecycle()
+            val materialYouColors by AppSettings.materialYouColors.collectAsStateWithLifecycle()
+            val uiStyle by AppSettings.uiStyle.collectAsStateWithLifecycle()
             val iosOverscrollFactory = rememberIosOverscrollFactory()
             val performanceRefreshRate by AppSettings.performanceRefreshRate.collectAsStateWithLifecycle()
             val composeView = LocalView.current
@@ -479,7 +491,19 @@ class MainActivity : AppCompatActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            BitChordTheme(darkTheme = darkTheme, font = appFont) {
+            BitChordTheme(
+                darkTheme = darkTheme,
+                font = appFont,
+                // Fork v11: the Material You global style brings the
+                // system palette with it, everywhere.
+                materialYou = if (
+                    uiStyle == com.music.bitchord.data.settings.UiStyle.MATERIAL_YOU
+                ) {
+                    com.music.bitchord.data.settings.MaterialYouColors.FULL
+                } else {
+                    materialYouColors
+                },
+            ) {
                 // The glass surfaces sample this layer, and a layer records only
                 // what is drawn into it — which, for BitChord, is a page that
                 // paints no background of its own. Everywhere a page is not
@@ -500,6 +524,25 @@ class MainActivity : AppCompatActivity() {
                 CompositionLocalProvider(
                     LocalOverscrollFactory provides iosOverscrollFactory,
                     LocalLiquidGlassEnabled provides liquidGlassEnabled,
+                    LocalUiStyle provides uiStyle,
+                    com.music.bitchord.ui.components.LocalMaterialYouStyle provides
+                        (uiStyle == com.music.bitchord.data.settings.UiStyle.MATERIAL_YOU),
+                    com.music.bitchord.ui.components.LocalHideVideoBadge provides
+                        AppSettings.hideVideoBadge.collectAsStateWithLifecycle().value,
+                    com.music.bitchord.ui.components.LocalHideExplicitBadge provides
+                        AppSettings.hideExplicitBadge.collectAsStateWithLifecycle().value,
+                    com.music.bitchord.ui.screens.LocalExploreCutout provides { artist ->
+                        com.music.bitchord.data.ExploreCutouts.cutout(
+                            this@MainActivity, artist,
+                        )
+                    },
+                    com.music.bitchord.ui.screens.LocalExplorePhoto provides { artist ->
+                        com.music.bitchord.data.ExploreCutouts.photo(
+                            this@MainActivity, artist,
+                        )
+                    },
+                    com.music.bitchord.ui.screens.LocalExploreSpotify provides
+                        AppSettings.exploreSpotify.collectAsStateWithLifecycle().value,
                     LocalAppBackdrop provides appBackdrop,
                 ) {
                 // The window's width, measured rather than asked for.
@@ -605,7 +648,9 @@ private fun BitChordApp(
     // below goes with them, which is the part that costs a draw pass.
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
-    val glassSamplesBackdrop = glassActive && !reduceDynamicBlur
+    val uiStyle by AppSettings.uiStyle.collectAsStateWithLifecycle()
+    val glassSamplesBackdrop = glassActive && !reduceDynamicBlur &&
+        uiStyle == com.music.bitchord.data.settings.UiStyle.LIQUID_GLASS
     // What folds [GlassNavBar] between its expanded and inline shapes. Held here
     // rather than inside the bar because the page's scroll is what drives it,
     // and the page is a sibling of the bar rather than a child.
@@ -748,6 +793,10 @@ private fun BitChordApp(
     var showSpotifyLogin by remember { mutableStateOf(false) }
     var discordDialog by remember { mutableStateOf<DiscordDialog?>(null) }
     var songActions by remember { mutableStateOf<Song?>(null) }
+    /** The track whose story card is up, opened from the player's Share. */
+    var storyShareSong by remember { mutableStateOf<Song?>(null) }
+    /** Album story card: the album link «Más» shares, null for a track. */
+    var storyShareAlbumUrl by remember { mutableStateOf<String?>(null) }
     var showLyricsOffset by remember { mutableStateOf(false) }
     /**
      * Whether the track menu that is up was opened from the player.
@@ -919,21 +968,87 @@ private fun BitChordApp(
     val hideTopPicks by AppSettings.hideTopPicks.collectAsStateWithLifecycle()
     val hideHomeChips by AppSettings.hideHomeChips.collectAsStateWithLifecycle()
     val hideHomeMoods by AppSettings.hideHomeMoods.collectAsStateWithLifecycle()
+    val hideHomePodcasts by AppSettings.hideHomePodcasts.collectAsStateWithLifecycle()
     val homeLayout by AppSettings.homeLayout.collectAsStateWithLifecycle()
+    // Fork v11: Spotify playlists in Home + search, opt-in. Loaded
+    // once, off the main thread, cached for the session; Home and
+    // search only ever filter this list locally.
+    val spotifyInFeed by AppSettings.spotifyInFeed.collectAsStateWithLifecycle()
+    val spotifyCookie by AppSettings.spotifySpdcToken.collectAsStateWithLifecycle()
+    var spotifyPlaylists by remember {
+        mutableStateOf<List<com.music.bitchord.data.spotify.SpotifyPlaylist>>(emptyList())
+    }
+    LaunchedEffect(spotifyInFeed, spotifyCookie) {
+        spotifyPlaylists = if (spotifyCookie.isNotBlank()) {
+            runCatching {
+                com.music.bitchord.data.spotify.SpotifyLibrary.playlists()
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+    }
+    val spotifyShelfTitle = stringResource(R.string.spotify)
+    // Pinned playlists lead the Spotify carousel too, in pin
+    // order, as they lead the Library's Playlists shelf.
+    val pinnedPlaylistIds by AppSettings.pinnedPlaylists.collectAsStateWithLifecycle()
+    val spotifyPlaylistsPinnedFirst = remember(spotifyPlaylists, pinnedPlaylistIds) {
+        val pinRank = pinnedPlaylistIds.withIndex()
+            .associate { (index, id) -> id to index }
+        spotifyPlaylists.sortedBy {
+            pinRank[SPOTIFY_PAGE_PREFIX + it.id] ?: Int.MAX_VALUE
+        }
+    }
     // Only what Home draws: Top Picks reads the unfiltered feed from the view model.
-    val visibleHomeState = remember(homeState, hideHomeVideos, hideRecents) {
+    val visibleHomeState = remember(
+        homeState, hideHomeVideos, hideRecents, hideHomePodcasts, spotifyPlaylistsPinnedFirst, spotifyShelfTitle,
+    ) {
         val loaded = homeState as? UiState.Success
-        if (loaded != null && (hideHomeVideos || hideRecents)) {
+        if (loaded != null && (hideHomeVideos || hideRecents || hideHomePodcasts || spotifyPlaylists.isNotEmpty())) {
             var shelves = loaded.data
             if (hideRecents) shelves = shelves.filterNot { it.title == YtMusicRepository.RECENT_TITLE }
+            // Fork v12.3 : no podcasts on Home — podcast shelves
+            // go whole, podcast items leave mixed shelves.
+            if (hideHomePodcasts) shelves = shelves.withoutPodcasts()
             if (hideHomeVideos) shelves = shelves.withoutVideos()
+            if (spotifyInFeed && spotifyPlaylists.isNotEmpty()) {
+                val shelf = HomeShelf(
+                    title = spotifyShelfTitle,
+                    items = spotifyPlaylistsPinnedFirst.map { playlist ->
+                        ShelfItem(
+                            title = playlist.name,
+                            subtitle = playlist.owner.orEmpty(),
+                            thumbnailUrl = playlist.imageUrl,
+                            videoId = null,
+                            browseId = SPOTIFY_PAGE_PREFIX + playlist.id,
+                        )
+                    },
+                )
+                shelves = shelves.toMutableList().apply {
+                    add(minOf(1, size), shelf)
+                }
+            }
             UiState.Success(shelves)
         } else {
             homeState
         }
     }
     val homeLoadingMore by viewModel.homeLoadingMore.collectAsStateWithLifecycle()
-    val homeChips by viewModel.homeChips.collectAsStateWithLifecycle()
+    val allHomeChips by viewModel.homeChips.collectAsStateWithLifecycle()
+    // Fork: hiding podcasts takes their category chip with them.
+    val homeChips = remember(allHomeChips, hideHomePodcasts) {
+        if (hideHomePodcasts) {
+            allHomeChips.filterNot { it.title.mentionsPodcasts() }
+        } else {
+            allHomeChips
+        }
+    }
+    LaunchedEffect(hideHomePodcasts) {
+        if (hideHomePodcasts &&
+            viewModel.selectedHomeChip.value?.title?.mentionsPodcasts() == true
+        ) {
+            viewModel.selectHomeChip(null)
+        }
+    }
     val selectedHomeChip by viewModel.selectedHomeChip.collectAsStateWithLifecycle()
     // Hiding the chips mid-chip would strand Home on that category with no
     // chip left to tap back out: back to the whole feed instead.
@@ -979,10 +1094,32 @@ private fun BitChordApp(
     val selectedMoodGenre by viewModel.selectedMoodGenre.collectAsStateWithLifecycle()
     val moodGenreShelves by viewModel.moodGenreShelves.collectAsStateWithLifecycle()
     val libraryState by viewModel.library.collectAsStateWithLifecycle()
+    val visibleLibraryState = remember(libraryState, spotifyPlaylistsPinnedFirst, spotifyShelfTitle) {
+        val loaded = libraryState as? UiState.Success
+        if (loaded != null && spotifyPlaylists.isNotEmpty()) {
+            val shelf = HomeShelf(
+                title = spotifyShelfTitle,
+                items = spotifyPlaylistsPinnedFirst.map { playlist ->
+                    ShelfItem(
+                        title = playlist.name,
+                        subtitle = playlist.owner.orEmpty(),
+                        thumbnailUrl = playlist.imageUrl,
+                        videoId = null,
+                        browseId = SPOTIFY_PAGE_PREFIX + playlist.id,
+                    )
+                },
+            )
+            UiState.Success(loaded.data.copy(shelves = loaded.data.shelves.toMutableList().apply { add(minOf(1, size), shelf) }))
+        } else {
+            libraryState
+        }
+    }
     val filter by viewModel.filter.collectAsStateWithLifecycle()
     val searchSource by viewModel.searchSource.collectAsStateWithLifecycle()
     val libraryResults by viewModel.libraryResults.collectAsStateWithLifecycle()
     val addonResults by viewModel.addonResults.collectAsStateWithLifecycle()
+    val effectiveQuery by viewModel.effectiveQuery.collectAsStateWithLifecycle()
+    val smartUnified by AppSettings.smartSearchUnified.collectAsStateWithLifecycle()
     val addonCeiling = collectAddonCeiling()
     val signedIn by viewModel.signedIn.collectAsStateWithLifecycle()
     val incomingJamInvite by JamInviteLink.pending.collectAsStateWithLifecycle()
@@ -1434,6 +1571,7 @@ private fun BitChordApp(
     val playLabel = stringResource(R.string.play)
     val exploreLabel = stringResource(R.string.explore)
     val libraryLabel = stringResource(R.string.library)
+    val addonsLabel = stringResource(R.string.search_source_addons)
     val radioLabel = stringResource(R.string.radio)
     val searchLabel = stringResource(R.string.search)
     val historyLabel = stringResource(R.string.history)
@@ -2698,9 +2836,13 @@ private fun BitChordApp(
         if (current.albumId != null && current.artistId != null && current.artists.isNotEmpty()) {
             return@LaunchedEffect
         }
-        linksLoading = true
-        links = YtMusicRepository.trackLinks(current.videoId).getOrNull()
-        linksLoading = false
+        // Fork v9: a track resolved before answers from cache at once.
+        links = YtMusicRepository.cachedTrackLinks(current.videoId)
+        if (links == null) {
+            linksLoading = true
+            links = YtMusicRepository.trackLinks(current.videoId).getOrNull()
+            linksLoading = false
+        }
     }
     val playerSong = player.song?.let { current ->
         val extra = links?.takeIf { it.videoId == current.videoId } ?: return@let current
@@ -3261,7 +3403,21 @@ private fun BitChordApp(
                                     LibraryGridPage(
                                         shelf = shelf,
                                         gridState = libraryShowAllGridState,
-                                        onItemClick = onLibraryItemClick,
+                                        // Fork v12.3 : home rows open
+                                        // here too, so a song in the grid
+                                        // plays its station like on Home;
+                                        // browse items open as before.
+                                        onItemClick = { item ->
+                                            val song = shelfSong(item)
+                                            if (song != null) {
+                                                playRadio(
+                                                    song,
+                                                    QueueSource(shelf.title, PlaybackSourceType.HOME),
+                                                )
+                                            } else {
+                                                onLibraryItemClick(item)
+                                            }
+                                        },
                                         onItemLongPress = onBrowseLongPress,
                                         // Only the Playlists shelf can grow one — see
                                         // [PlaylistShelf].
@@ -3754,6 +3910,9 @@ private fun BitChordApp(
                                     onTopPickClick = openTopPick.takeUnless { hideTopPicks },
                                     onMoodClick = playMood.takeUnless { hideHomeMoods },
                                     onMoodsShowAll = { navigator.push(AppRoute.Moods) },
+                                    onShelfShowAll = { shelf ->
+                                        navigator.push(AppRoute.LibraryShowAll(shelf))
+                                    },
                                     // Nothing on Home is seen while the greeting covers it.
                                     artworkMotion = artworkMotion,
                                     replayYear = replayYearBadge,
@@ -3818,12 +3977,92 @@ private fun BitChordApp(
                                 )
                                 TAB_SEARCH -> SearchScreen(
                                     query = query,
+                                    reorderQuery = effectiveQuery.ifBlank { query },
+                                    geminiQuery = effectiveQuery.takeIf { it.isNotBlank() && it != query },
                                     onQueryChange = viewModel::onQueryChange,
                                     filter = filter,
                                     currentSong = player.song,
                                     isPlaying = player.isPlaying,
                                     onFilterChange = viewModel::onFilterChange,
-                                    results = results,
+                                    results = remember(results, query, filter, spotifyPlaylists, smartUnified, libraryResults, addonResults, effectiveQuery) {
+                                        // Fork v11.5 Smart Search unified: library and
+                                        // addon rows join the YouTube list, labelled by
+                                        // source, duplicates dropped preferring library.
+                                        val unifiedResults: UiState<List<com.music.bitchord.data.model.SearchResult>>? =
+                                            if (!smartUnified) {
+                                                results
+                                            } else {
+                                                val yt = (results as? UiState.Success)?.data.orEmpty()
+                                                val needle = effectiveQuery.ifBlank { query }.trim()
+                                                fun matches(song: com.music.bitchord.data.model.Song) =
+                                                    needle.isBlank() ||
+                                                        song.title.contains(needle, true) ||
+                                                        song.artist.contains(needle, true) ||
+                                                        needle.split(' ').any { word ->
+                                                            word.length > 2 &&
+                                                                (song.title.contains(word, true) ||
+                                                                    song.artist.contains(word, true))
+                                                        }
+                                                val library = (libraryResults as? UiState.Success)?.data
+                                                    .orEmpty().filter(::matches)
+                                                    .map { song ->
+                                                        com.music.bitchord.data.model.SearchResult.Track(
+                                                            song.copy(artist = song.artist + " · " + libraryLabel),
+                                                        )
+                                                    }
+                                                val addons = (addonResults as? UiState.Success)?.data
+                                                    .orEmpty().filter(::matches)
+                                                    .map { song ->
+                                                        com.music.bitchord.data.model.SearchResult.Track(
+                                                            song.copy(artist = song.artist + " · " + addonsLabel),
+                                                        )
+                                                    }
+                                                val seen = mutableSetOf<String>()
+                                                val merged = (library + yt + addons).filter { row ->
+                                                    val key = when (row) {
+                                                        is com.music.bitchord.data.model.SearchResult.Track ->
+                                                            row.song.title.lowercase() + "|" +
+                                                                row.song.artist.substringBefore(" ·").lowercase()
+                                                        is com.music.bitchord.data.model.SearchResult.TopTrack ->
+                                                            row.song.title.lowercase() + "|" + row.song.artist.lowercase()
+                                                        is com.music.bitchord.data.model.SearchResult.Browse ->
+                                                            "browse:" + row.item.browseId
+                                                    }
+                                                    seen.add(key)
+                                                }
+                                                if (merged.isEmpty() && results !is UiState.Success) results
+                                                else UiState.Success(merged)
+                                            }
+                                        val loaded = unifiedResults as? UiState.Success
+                                        val q = query.trim()
+                                        if (
+                                            loaded == null || q.isEmpty() ||
+                                            spotifyPlaylists.isEmpty() ||
+                                            (filter != SearchFilter.ALL &&
+                                                filter != SearchFilter.PLAYLISTS)
+                                        ) {
+                                            unifiedResults
+                                        } else {
+                                            val matches = spotifyPlaylists
+                                                .filter { it.name.contains(q, ignoreCase = true) }
+                                                .map { playlist ->
+                                                    com.music.bitchord.data.model.SearchResult.Browse(
+                                                        com.music.bitchord.data.model.BrowseItem(
+                                                            browseId = SPOTIFY_PAGE_PREFIX + playlist.id,
+                                                            title = playlist.name,
+                                                            subtitle = playlist.owner.orEmpty(),
+                                                            thumbnailUrl = playlist.imageUrl,
+                                                            type = BrowseType.PLAYLIST,
+                                                        ),
+                                                    )
+                                                }
+                                            if (matches.isEmpty()) {
+                                                unifiedResults
+                                            } else {
+                                                UiState.Success(matches + loaded.data)
+                                            }
+                                        }
+                                    },
                                     loadingMore = searchLoadingMore,
                                     onLoadMore = viewModel::loadMoreSearchResults,
                                     listState = searchListState,
@@ -3950,7 +4189,9 @@ private fun BitChordApp(
                                     showField = false,
                                     // The settings page's own two-state selector, so the
                                     // app has one look for "pick one of these".
-                                    sourceSwitcher = {
+                                    // Fork v12.1: unified search = one
+                                    // search, no source tabs at all.
+                                    sourceSwitcher = if (smartUnified) null else { {
                                         SegmentedControl(
                                             options = listOf(
                                                 stringResource(R.string.search_source_youtube),
@@ -3960,10 +4201,10 @@ private fun BitChordApp(
                                             selectedIndex = searchSource.ordinal,
                                             onSelect = { index -> onSearchSourceChange(SearchSource.entries[index]) },
                                         )
-                                    },
-                                    searchingLibrary = searchSource == SearchSource.LIBRARY,
+                                    } },
+                                    searchingLibrary = searchSource == SearchSource.LIBRARY && !smartUnified,
                                     libraryResults = libraryResults,
-                                    searchingAddons = searchSource == SearchSource.ADDONS,
+                                    searchingAddons = searchSource == SearchSource.ADDONS && !smartUnified,
                                     addonResults = addonResults,
                                     isBlocked = { song ->
                                         val configId = SourceRegistry.parseTrackKey(song.videoId)?.first
@@ -4026,7 +4267,7 @@ private fun BitChordApp(
                                 )
                                 else -> LibraryScreen(
                                     signedIn = signedIn,
-                                    state = libraryState,
+                                    state = visibleLibraryState,
                                     listState = libraryListState,
                                     onShelfItemClick = onLibraryItemClick,
                                     // Every shelf here has a menu behind it now — the account's
@@ -4126,7 +4367,10 @@ private fun BitChordApp(
                                 (header * fadeRamp)).coerceIn(0f, 1f)
                         }
                     }
-                    if (reduceDynamicBlur || !glassActive || !progressiveBlur) {
+                    if (
+                        reduceDynamicBlur || !glassActive || !progressiveBlur ||
+                        uiStyle == com.music.bitchord.data.settings.UiStyle.MATERIAL_YOU
+                    ) {
                         BottomFadeScrim(
                             pageColor = chromePageColor,
                             modifier = Modifier
@@ -4204,6 +4448,9 @@ private fun BitChordApp(
                             else -> null
                         },
                         modifier = Modifier.align(Alignment.TopCenter),
+                        // The album menu hangs over this pill; the pill
+                        // underneath it hides while the menu is up.
+                        hideActions = browseActions != null,
                         // Only on the Search tab itself, not on anything pushed over it.
                         accessory = if (
                             selectedTab == TAB_SEARCH && route == null && detail == null && selectedMoodGenre == null
@@ -4220,10 +4467,26 @@ private fun BitChordApp(
                                         searchFocusRequested = false
                                     }
                                 }
+                                // Fork v12.3.2: voice search in our
+                                // own Liquid Glass / Material You
+                                // window — Google's sheet broke the
+                                // aesthetic.
+                                var showVoiceSearch by remember { mutableStateOf(false) }
+                                if (showVoiceSearch) {
+                                    com.music.bitchord.ui.player.VoiceSearchDialog(
+                                        onResult = { spoken ->
+                                            showVoiceSearch = false
+                                            viewModel.onQueryChange(spoken)
+                                            viewModel.submitSearch()
+                                        },
+                                        onDismiss = { showVoiceSearch = false },
+                                    )
+                                }
                                 SearchField(
                                     query = query,
                                     onQueryChange = viewModel::onQueryChange,
                                     onSubmit = viewModel::submitSearch,
+                                    onVoiceSearch = { showVoiceSearch = true },
                                     focusRequester = searchFieldFocus,
                                     placeholder = org.jetbrains.compose.resources.stringResource(
                                         if (searchSource == SearchSource.LIBRARY) {
@@ -4473,7 +4736,7 @@ private fun BitChordApp(
                                 // Not on a release page, whose pill already carries
                                 // three of its own controls — Apple Music leaves the
                                 // profile off its album pages too.
-                                if (!isReleaseDetail) TopBarAccountButton(
+                                if (!isReleaseDetail && !showAccountSelector) TopBarAccountButton(
                                     account = account,
                                     onClick = {
                                         if (signedIn) {
@@ -4537,9 +4800,24 @@ private fun BitChordApp(
                     }
 
                     val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
-                    if (glassActive) Column(
+                    // Fork v1.0.0 (89): while a contextual menu is up, the
+                    // bottom chrome (mini player + tab bar) hides, so it
+                    // does not sit bright over the dimmed page behind the
+                    // menu. It slides back when the menu closes.
+                    val bottomChromeHiddenByMenu =
+                        browseActions != null ||
+                            (songActions != null && !menuFromPlayer) ||
+                            songSortMenuOpen || folderMenuOpen || librarySortMenuOpen ||
+                            showAccountSelector
+                    Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
+                            .widthIn(max = FLOATING_BAR_MAX_WIDTH)
+                            .fillMaxWidth(),
+                    ) {
+                    if (!bottomChromeHiddenByMenu) {
+                    if (glassActive) Column(
+                        modifier = Modifier
                             .widthIn(max = FLOATING_BAR_MAX_WIDTH)
                             .fillMaxWidth()
                             .onSizeChanged { floatingBarsHeight.intValue = it.height },
@@ -4578,7 +4856,6 @@ private fun BitChordApp(
                         )
                     } else Column(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
                             // Capped and centred rather than run to the page's edges
                             // — see [FLOATING_BAR_MAX_WIDTH]. It sits on the Column
                             // rather than on each bar so the two are held to the same
@@ -4625,6 +4902,8 @@ private fun BitChordApp(
                             onActiveTabTap = onActiveTabTap,
                         )
                     }
+                    }
+                    }
                 }
 
             }
@@ -4665,18 +4944,63 @@ private fun BitChordApp(
             // way to get there. Ask as the menu opens, the way the player
             // backfills its own track — the player's copy is already kept in
             // sync above, so it is left alone here.
-            val needsLinks = (!fromPlayer || fromQueue) && heldSong.localUri == null &&
-                heldSong.videoId.isNotBlank() &&
+            // Downloaded rows (Liked songs among them) carry a local
+            // file, but not always a YouTube id: a FLAC saved from a
+            // lossless source is filed under that source's own id, and
+            // the downloaded-collection record keeps only title/artist.
+            // Those rows got no "Open album"/"Open artist" at all, unlike
+            // every streamed row. Resolve by id when there is one, and
+            // otherwise by searching the catalogue for title + artist.
+            val needsLinks = (!fromPlayer || fromQueue) &&
+                heldSong.title.isNotBlank() &&
                 (heldSong.albumId == null || heldSong.artistId == null)
-            var menuLinks by remember(heldSong.videoId) { mutableStateOf<Song?>(null) }
-            var menuLinksLoading by remember(heldSong.videoId) { mutableStateOf(needsLinks) }
+            suspend fun resolveMenuLinks(target: Song): Song? {
+                fun norm(s: String) = s.lowercase()
+                    .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+                if (target.videoId.length == 11 && "://" !in target.videoId) {
+                    YtMusicRepository.trackLinks(target.videoId).getOrNull()
+                        ?.takeIf { it.albumId != null || it.artistId != null || it.artists.isNotEmpty() }
+                        ?.let { return it }
+                }
+                val query = listOf(target.title, target.artist)
+                    .filter { it.isNotBlank() }.joinToString(" ")
+                val candidates = YtMusicRepository.search(query, SearchFilter.SONGS)
+                    .getOrNull().orEmpty()
+                    .mapNotNull {
+                        when (it) {
+                            is SearchResult.Track -> it.song
+                            is SearchResult.TopTrack -> it.song
+                            is SearchResult.Browse -> null
+                        }
+                    }
+                val wantedTitle = norm(target.title)
+                val wantedArtist = norm(target.artist.substringBefore(","))
+                val match = candidates.firstOrNull {
+                    norm(it.title) == wantedTitle &&
+                        (wantedArtist.isEmpty() || norm(it.artist).contains(wantedArtist) ||
+                            wantedArtist.contains(norm(it.artist.substringBefore(","))))
+                } ?: candidates.firstOrNull { norm(it.title) == wantedTitle }
+                    ?: return null
+                if (match.albumId != null && (match.artistId != null || match.artists.isNotEmpty())) {
+                    return match
+                }
+                return YtMusicRepository.trackLinks(match.videoId).getOrNull() ?: match
+            }
+            // Fork v9: seeded from the session cache, so reopening this
+            // song's menu has album/artist usable in the first frame.
+            var menuLinks by remember(heldSong.videoId) {
+                mutableStateOf(YtMusicRepository.cachedTrackLinks(heldSong.videoId))
+            }
+            var menuLinksLoading by remember(heldSong.videoId) {
+                mutableStateOf(needsLinks && menuLinks == null)
+            }
             LaunchedEffect(heldSong.videoId, needsLinks) {
-                if (!needsLinks) return@LaunchedEffect
+                if (!needsLinks || menuLinks != null) return@LaunchedEffect
                 menuLinksLoading = true
-                menuLinks = YtMusicRepository.trackLinks(heldSong.videoId).getOrNull()
+                menuLinks = resolveMenuLinks(heldSong)
                 menuLinksLoading = false
             }
-            val song = menuLinks?.takeIf { needsLinks && it.videoId == heldSong.videoId }?.let { extra ->
+            val song = menuLinks?.takeIf { needsLinks }?.let { extra ->
                 heldSong.copy(
                     artistId = heldSong.artistId ?: extra.artistId,
                     // A row from a feed states the lead but not the rest of the
@@ -4695,12 +5019,21 @@ private fun BitChordApp(
                     albumName = heldSong.albumName ?: extra.albumName,
                 )
             } ?: heldSong
+            // Fork: stories live inside the player's existing Share button,
+            // not as another row in the ⋯ menu. From the player, Share opens
+            // the story card (its «Más» still shares the link); from a list
+            // row it keeps sending the link straight away, as before.
             val share: () -> Unit = {
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.videoId}")
+                if (fromPlayer && !fromQueue) {
+                    storyShareAlbumUrl = null
+                    storyShareSong = song
+                } else {
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.videoId}")
+                    }
+                    context.startActivity(Intent.createChooser(sendIntent, song.title))
                 }
-                context.startActivity(Intent.createChooser(sendIntent, song.title))
                 songActions = null
             }
             // Navigating has to take the player down with the sheet, or the
@@ -4957,9 +5290,67 @@ private fun BitChordApp(
                         }
                     }
                 },
+                // Fork v9: tapped before the ids land, the row still
+                // answers — menu closes now, the page opens as soon as
+                // the (shared, cached) lookup returns, or a notice says
+                // it couldn't. Never a greyed dead button.
+                onOpenAlbumPending = {
+                    val target = song
+                    songActions = null
+                    scope.launch {
+                        val extra = resolveMenuLinks(target)
+                        val id = target.albumId ?: extra?.albumId
+                        if (id != null) {
+                            dismissPlayer()
+                            viewModel.openDetail(
+                                id,
+                                extra?.albumName ?: target.albumName ?: target.title,
+                                target.artist,
+                                target.thumbnailUrl,
+                                BrowseType.ALBUM,
+                            )
+                        } else {
+                            showQueueNotice(context.getString(R.string.couldnt_open_link))
+                        }
+                    }
+                },
+                onOpenArtistPending = {
+                    val target = song
+                    songActions = null
+                    scope.launch {
+                        val extra = resolveMenuLinks(target)
+                        val merged = if (extra == null) target else target.copy(
+                            artistId = target.artistId ?: extra.artistId,
+                            artists = if (target.artists.size >= extra.artists.size) {
+                                target.artists
+                            } else {
+                                extra.artists
+                            },
+                            artist = target.artist.ifBlank { extra.artist },
+                        )
+                        val credited = merged.openableArtists()
+                        when {
+                            credited.size > 1 -> artistPickerTarget = merged
+                            credited.firstOrNull()?.browseId != null -> {
+                                val only = credited.first()
+                                dismissPlayer()
+                                viewModel.openDetail(
+                                    only.browseId!!,
+                                    only.name,
+                                    context.getString(R.string.artist),
+                                    null,
+                                    BrowseType.ARTIST,
+                                )
+                            }
+                            else -> showQueueNotice(
+                                context.getString(R.string.couldnt_open_link),
+                            )
+                        }
+                    }
+                },
                 // The player backfills its own track; any other row is
                 // looked up as the menu opens — see `needsLinks` above.
-                resolvingLinks = if (fromPlayer && !fromQueue) linksLoading else needsLinks && menuLinksLoading,
+                resolvingLinks = if (fromPlayer && !fromQueue) linksLoading else needsLinks && (menuLinksLoading || menuLinks == null || menuLinks?.albumId == null || (menuLinks?.artistId == null && menuLinks?.artists.isNullOrEmpty())),
                 showSleepTimer = fromPlayer && !fromQueue,
                 // Offered for every playing track with a YouTube upload
                 // behind it, not only for one an upgrade visibly swapped:
@@ -5299,6 +5690,22 @@ private fun BitChordApp(
             }
         }
 
+        // ---- Share to stories (from the player's Share button) ----
+        storyShareSong?.let { storySong ->
+            ModalBottomSheet(
+                onDismissRequest = { storyShareSong = null; storyShareAlbumUrl = null },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = MaterialTheme.colorScheme.background,
+            ) {
+                StoryShareSheet(
+                    song = storySong,
+                    onDismiss = { storyShareSong = null; storyShareAlbumUrl = null },
+                    album = storyShareAlbumUrl != null,
+                    shareUrl = storyShareAlbumUrl,
+                )
+            }
+        }
+
         // ---- Replay year story ----
         // Mounted over the window like the Replay story, for the same reason.
         com.music.bitchord.ui.replay.year.ReplayYearHost(
@@ -5552,7 +5959,13 @@ private fun BitChordApp(
                             ),
                         )
                         browseId?.let { id ->
-                            viewModel.openDetail(id, pTitle, "${songs.size} songs", songs.firstOrNull()?.thumbnailUrl)
+                            viewModel.openDetail(
+                                id, pTitle,
+                                context.resources.getQuantityString(
+                                    R.plurals.song_count_plural, songs.size, songs.size,
+                                ),
+                                songs.firstOrNull()?.thumbnailUrl,
+                            )
                         }
                     }
                 },
@@ -5703,16 +6116,37 @@ private fun BitChordApp(
                     ?.takeIf { remote && (target.type == BrowseType.ALBUM || target.type == BrowseType.PLAYLIST) }
                     ?.let { id ->
                         {
-                            val url = if (target.type == BrowseType.PLAYLIST) {
-                                "https://music.youtube.com/playlist?list=${id.removePrefix("VL")}"
+                            if (target.type == BrowseType.ALBUM) {
+                                // Fork v1.0.0 (88): Compartir on an
+                                // album opens the story card with
+                                // the album's title, artist and
+                                // cover, like a track's Share from
+                                // the player; «Más» in the sheet
+                                // still shares the album link.
+                                storyShareAlbumUrl = "https://music.youtube.com/browse/$id"
+                                storyShareSong = Song(
+                                    videoId = "",
+                                    title = target.title,
+                                    artist = albumArtistFromSubtitle(target.subtitle),
+                                    thumbnailUrl = target.thumbnailUrl,
+                                    albumName = target.title,
+                                )
                             } else {
-                                "https://music.youtube.com/browse/$id"
+                                val url = if (id.startsWith(SPOTIFY_PAGE_PREFIX)) {
+                                    // A Spotify playlist shares as
+                                    // itself, not as a YouTube list
+                                    // that does not exist.
+                                    "https://open.spotify.com/playlist/" +
+                                        id.removePrefix(SPOTIFY_PAGE_PREFIX)
+                                } else {
+                                    "https://music.youtube.com/playlist?list=${id.removePrefix("VL")}"
+                                }
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, url)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, target.title))
                             }
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, url)
-                            }
-                            context.startActivity(Intent.createChooser(sendIntent, target.title))
                             browseActions = null
                         }
                     },
@@ -6260,7 +6694,7 @@ private fun BitChordApp(
                             )
                         }
                         Text(
-                            "Sign in to Discord",
+                            stringResource(R.string.sign_in_discord),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
@@ -6275,9 +6709,19 @@ private fun BitChordApp(
             }
         }
 
+        if (showSpotifyCanvasAuth) {
+            BackHandler { showSpotifyCanvasAuth = false }
+            SpotifyCanvasAuthScreen(
+                onNavigateUp = { showSpotifyCanvasAuth = false },
+                onOpenLogin = { showSpotifyLogin = true },
+            )
+        }
+
         // ---- Spotify sign-in (full screen WebView) ----
         // Out here with Discord's rather than on the Spotify page itself: see
         // SpotifyLoginScreen for what the blurred content tree does to a WebView.
+        // After the Canvas setup screen above, so signing in from there covers
+        // it and closing the login returns to it.
         if (showSpotifyLogin) {
             BackHandler { showSpotifyLogin = false }
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -6311,13 +6755,6 @@ private fun BitChordApp(
                     )
                 }
             }
-        }
-
-        if (showSpotifyCanvasAuth) {
-            BackHandler { showSpotifyCanvasAuth = false }
-            SpotifyCanvasAuthScreen(
-                onNavigateUp = { showSpotifyCanvasAuth = false }
-            )
         }
 
         discordDialog?.let { which ->
@@ -6642,6 +7079,10 @@ private fun FrostedMenuPanel(
                 .then(
                     if (reduceDynamicBlur) {
                         Modifier.background(MaterialTheme.colorScheme.surface)
+                    } else if (com.music.bitchord.ui.components.LocalLiquidGlassEnabled.current &&
+                        com.music.bitchord.ui.components.isGlassSupported()
+                    ) {
+                        Modifier.liquidGlass(shape = shape, highQuality = true)
                     } else {
                         Modifier.optimizedHazeEffect(
                             state = hazeState,
@@ -6962,59 +7403,111 @@ private fun LastfmSignInHost(hazeState: HazeState, onClose: () -> Unit) {
     // (auth.getMobileSession) needs Pro on the key's owner since
     // December 2026; these calls don't. The scope is this alert's own,
     // so closing the alert stops the waiting.
+    //
+    // Fork: this build embeds no Last.fm API credentials (the official
+    // release embeds TeamBitChord's at build time; a fork build reads its
+    // own from local.properties), and Last.fm will not even issue a token
+    // without an API key and shared secret to sign the call — that was
+    // the dead "Continue to Last.fm" button. So when no credentials are
+    // configured, the listener's own free API account is asked for once,
+    // stored encrypted on the phone, and sign-in then runs exactly as
+    // the base. With credentials configured, only the base alert shows.
     val loginScope = rememberCoroutineScope()
     var lastfmToken by remember { mutableStateOf<String?>(null) }
     var lastfmError by remember { mutableStateOf<String?>(null) }
     var lastfmStarting by remember { mutableStateOf(false) }
+    var needsApiKey by remember {
+        mutableStateOf(
+            AppSettings.lastfmApiKey.value.isBlank() || AppSettings.lastfmSecret.value.isBlank(),
+        )
+    }
+    var apiKeyInput by remember { mutableStateOf(AppSettings.lastfmApiKey.value) }
+    var secretInput by remember { mutableStateOf(AppSettings.lastfmSecret.value) }
     fun openLastfmPage(token: String) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(LastFM.getAuthUrl(token))))
         }.onFailure { lastfmError = it.message ?: context.getString(R.string.login_failed) }
     }
-    LastfmLoginAlert(
-        hazeState = hazeState,
-        waiting = lastfmToken != null,
-        error = lastfmError,
-        onSignIn = {
-            lastfmError = null
-            lastfmToken?.let { openLastfmPage(it); return@LastfmLoginAlert }
-            if (lastfmStarting) return@LastfmLoginAlert
-            lastfmStarting = true
-            loginScope.launch {
-                val token = runCatching {
-                    LastFM.initialize(
-                        apiKey = AppSettings.lastfmApiKey.value,
-                        secret = AppSettings.lastfmSecret.value,
-                    )
-                    LastFM.getToken().getOrThrow().token
-                }.getOrElse { e ->
+    fun startSignIn() {
+        lastfmError = null
+        lastfmToken?.let { openLastfmPage(it); return }
+        if (lastfmStarting) return
+        lastfmStarting = true
+        loginScope.launch {
+            val token = runCatching {
+                LastFM.initialize(
+                    apiKey = AppSettings.lastfmApiKey.value.trim(),
+                    secret = AppSettings.lastfmSecret.value.trim(),
+                )
+                LastFM.getToken().getOrThrow().token
+            }.getOrElse { e ->
+                // A wrong key or secret is fixable here, not a dead end:
+                // Last.fm answers 10 (invalid API key) or 13 (invalid
+                // signature, i.e. wrong secret), so go back to the fields
+                // with that said plainly instead of the raw refusal.
+                val code = (e as? LastFM.LastFmException)?.code
+                if (code == 10 || code == 13) {
+                    needsApiKey = true
+                    lastfmError = context.getString(R.string.lastfm_api_key_invalid)
+                } else {
                     lastfmError = e.message ?: context.getString(R.string.login_failed)
-                    lastfmStarting = false
-                    return@launch
                 }
                 lastfmStarting = false
-                lastfmToken = token
-                openLastfmPage(token)
-                LastFM.awaitSession(token)
-                    .onSuccess { auth ->
-                        AppSettings.setLastfmSessionKey(auth.session.key)
-                        AppSettings.setLastfmUsername(auth.session.name)
-                        AppSettings.setLastfmEnabled(true)
-                        onClose()
-                    }
-                    .onFailure { e ->
-                        lastfmToken = null
-                        lastfmError =
-                            if ((e as? LastFM.LastFmException)?.code == LastFM.ERROR_TOKEN_EXPIRED) {
-                                context.getString(R.string.lastfm_sign_in_expired)
-                            } else {
-                                e.message ?: context.getString(R.string.login_failed)
-                            }
-                    }
+                return@launch
             }
-        },
-        onDismiss = { onClose() },
-    )
+            lastfmStarting = false
+            lastfmToken = token
+            openLastfmPage(token)
+            LastFM.awaitSession(token)
+                .onSuccess { auth ->
+                    AppSettings.setLastfmSessionKey(auth.session.key)
+                    AppSettings.setLastfmUsername(auth.session.name)
+                    AppSettings.setLastfmEnabled(true)
+                    onClose()
+                }
+                .onFailure { e ->
+                    lastfmToken = null
+                    lastfmError =
+                        if ((e as? LastFM.LastFmException)?.code == LastFM.ERROR_TOKEN_EXPIRED) {
+                            context.getString(R.string.lastfm_sign_in_expired)
+                        } else {
+                            e.message ?: context.getString(R.string.login_failed)
+                        }
+                }
+        }
+    }
+    if (needsApiKey) {
+        LastfmApiKeyAlert(
+            hazeState = hazeState,
+            apiKeyInput = apiKeyInput,
+            onApiKeyInputChange = { apiKeyInput = it },
+            secretInput = secretInput,
+            onSecretInputChange = { secretInput = it },
+            error = lastfmError,
+            onGetApiKey = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.last.fm/api/account/create")),
+                    )
+                }.onFailure { lastfmError = it.message ?: context.getString(R.string.login_failed) }
+            },
+            onSave = {
+                AppSettings.setLastfmApiKey(apiKeyInput.trim())
+                AppSettings.setLastfmSecret(secretInput.trim())
+                needsApiKey = false
+                startSignIn()
+            },
+            onDismiss = { onClose() },
+        )
+    } else {
+        LastfmLoginAlert(
+            hazeState = hazeState,
+            waiting = lastfmToken != null,
+            error = lastfmError,
+            onSignIn = { startSignIn() },
+            onDismiss = { onClose() },
+        )
+    }
 }
 
 /**

@@ -172,6 +172,26 @@ object InnertubeParser {
         return out
     }
 
+    /**
+     * What a browse row is, from its page type when YouTube states one
+     * and from its browse id when it does not. The id fallback matters
+     * to Smart Search: an artist row typed OTHER would be invisible to
+     * the exact-artist ranking and could never take the featured card
+     * from a playlist. The prefixes are the same ones
+     * MainViewModel.browseTypeOf reads; VLOLAK (an
+     * album) is tested before VL (a playlist) because it starts with it.
+     */
+    private fun browseTypeOf(pageType: String, browseId: String): BrowseType = when {
+        "ALBUM" in pageType -> BrowseType.ALBUM
+        "ARTIST" in pageType -> BrowseType.ARTIST
+        "PLAYLIST" in pageType -> BrowseType.PLAYLIST
+        browseId.startsWith("UC") -> BrowseType.ARTIST
+        browseId.startsWith("MPREb") || browseId.startsWith("VLOLAK") ||
+            browseId.startsWith("OLAK") -> BrowseType.ALBUM
+        browseId.startsWith("VL") || browseId.startsWith("PL") -> BrowseType.PLAYLIST
+        else -> BrowseType.OTHER
+    }
+
     private fun parseBrowseItem(renderer: JsonObject): BrowseItem? {
         val endpoint = renderer.o("navigationEndpoint").o("browseEndpoint") ?: return null
         val browseId = endpoint.s("browseId") ?: return null
@@ -198,12 +218,7 @@ object InnertubeParser {
             subtitle = subtitle,
             thumbnailUrl = renderer.o("thumbnail").o("musicThumbnailRenderer")
                 .o("thumbnail").a("thumbnails").best(),
-            type = when {
-                "ALBUM" in pageType -> BrowseType.ALBUM
-                "ARTIST" in pageType -> BrowseType.ARTIST
-                "PLAYLIST" in pageType -> BrowseType.PLAYLIST
-                else -> BrowseType.OTHER
-            },
+            type = browseTypeOf(pageType, browseId),
         )
     }
 
@@ -325,7 +340,7 @@ object InnertubeParser {
             parseTwoRowItem(item.o("musicTwoRowItemRenderer"))
                 ?: parseResponsiveListItem(item.o("musicResponsiveListItemRenderer"))
                     ?.let { song ->
-                        ShelfItem(song.title, song.artist, song.thumbnailUrl, song.videoId, null, isVideo = song.isVideo)
+                        ShelfItem(song.title, song.artist, song.thumbnailUrl, song.videoId, null, isVideo = song.isVideo, isOfficialMusicVideo = song.isOfficialMusicVideo)
                     }
                 // A chart row with nothing to play — "Top artists" lists the
                 // artist alone, no track — falls through parseResponsiveListItem
@@ -346,7 +361,7 @@ object InnertubeParser {
         val title = shelf.o("title").runs()
         val items = shelf.a("contents").orEmpty().mapNotNull {
             parseResponsiveListItem(it.o("musicResponsiveListItemRenderer"))
-        }.map { ShelfItem(it.title, it.artist, it.thumbnailUrl, it.videoId, null, isVideo = it.isVideo) }
+        }.map { ShelfItem(it.title, it.artist, it.thumbnailUrl, it.videoId, null, isVideo = it.isVideo, isOfficialMusicVideo = it.isOfficialMusicVideo) }
         if (items.isEmpty()) return null
         val shelfTitle = title.ifBlank { "For you" }
         return HomeShelf(shelfTitle, items, layout = shelfLayoutFor(shelfTitle, items, fromList = true))
@@ -824,6 +839,8 @@ object InnertubeParser {
             // episode, whose art is a widescreen still too: it is listened to,
             // and a "video" is dropped from the All tab's results.
             isVideo = !episode && (rowType == "video" || (videoType ?: thumbnails.isNotSquare())),
+            isOfficialMusicVideo = !episode &&
+                renderer.musicVideoType() == MUSIC_VIDEO_TYPE_OMV,
             isPodcast = episode,
             isExplicit = renderer.hasExplicitBadge(),
             // Extract the "Remove from history" feedback token from the row's menu, if present.
@@ -1006,12 +1023,7 @@ object InnertubeParser {
             subtitle = subtitle,
             thumbnailUrl = renderer.o("thumbnail").o("musicThumbnailRenderer")
                 .o("thumbnail").a("thumbnails").best(),
-            type = when {
-                "ALBUM" in pageType -> BrowseType.ALBUM
-                "ARTIST" in pageType -> BrowseType.ARTIST
-                "PLAYLIST" in pageType -> BrowseType.PLAYLIST
-                else -> BrowseType.OTHER
-            },
+            type = browseTypeOf(pageType, browseId),
         )
     }
 
@@ -1444,6 +1456,7 @@ object InnertubeParser {
             // A catalogue track is credited "Artist • Album • Year"; the
             // matching music video is "Artist • 417M views • 2.4M likes".
             isVideo = byline.any { it.contains("views", ignoreCase = true) },
+            isOfficialMusicVideo = renderer.musicVideoType() == MUSIC_VIDEO_TYPE_OMV,
             isPodcast = renderer.musicVideoType() == MUSIC_VIDEO_TYPE_PODCAST_EPISODE,
             isExplicit = renderer.hasExplicitBadge(),
         )
@@ -1809,6 +1822,7 @@ object InnertubeParser {
             videoId = videoId,
             browseId = resolvedBrowseId,
             isVideo = isVideo,
+            isOfficialMusicVideo = renderer.musicVideoType() == MUSIC_VIDEO_TYPE_OMV,
         )
     }
 

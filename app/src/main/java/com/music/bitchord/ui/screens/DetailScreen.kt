@@ -53,6 +53,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import com.music.bitchord.data.model.isSelfBadgingOfficialVideo
 import com.music.bitchord.data.model.LibraryState
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -100,6 +101,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -122,11 +124,17 @@ import coil3.request.ImageRequest
 import coil3.request.transformations
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import com.music.bitchord.data.AlbumReleaseInfo
+import com.music.bitchord.data.AlbumReleaseInfoRepository
 import com.music.bitchord.data.LocalGroups
+import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.OfflinePlaylists
 import com.music.bitchord.data.matchesSearch
 import com.music.bitchord.data.sortedForLibrary
@@ -160,6 +168,7 @@ import com.music.bitchord.data.model.artworkAt
 import com.music.bitchord.data.model.durationMillis
 import com.music.bitchord.data.model.playingRowMatcher
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.PopularMarkerMode
 import com.music.bitchord.ui.components.DownloadedBadge
 import com.music.bitchord.ui.components.ExplicitSongTitle
 import com.music.bitchord.ui.components.LIBRARY_GRID_SPACING
@@ -170,6 +179,10 @@ import com.music.bitchord.ui.components.RowMoreButton
 import com.music.bitchord.ui.components.ROW_DIVIDER_INSET
 import com.music.bitchord.ui.components.SHELF_CARD_WIDTH
 import com.music.bitchord.ui.components.SongRow
+import com.music.bitchord.ui.components.PopularMarker
+import com.music.bitchord.ui.components.VideoBadge
+import com.music.bitchord.ui.components.rememberHasVideo
+import com.music.bitchord.ui.components.LocalHideVideoBadge
 import com.music.bitchord.ui.components.SearchPlayingBars
 import com.music.bitchord.ui.components.libraryGrid
 import com.music.bitchord.ui.components.lightweightLiquidGlass
@@ -186,6 +199,8 @@ import com.music.bitchord.ui.player.CanvasArtworkPlayer
 import com.music.bitchord.ui.theme.ArtworkPalette
 import com.music.bitchord.ui.theme.rememberArtworkPalette
 import kotlin.math.roundToInt
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 
 private const val MAX_ARTIST_SONGS = 20
@@ -388,6 +403,106 @@ fun DetailScreen(
         rawSongs.withIndex().associate { (i, s) -> s.videoId to ((if (byTag) s.trackNumber else null) ?: (i + 1)) }
     }
     val isArtist = page.type == BrowseType.ARTIST
+    // Spotify-style video badges everywhere (Fork: «en todas partes,
+    // no solo en los albums»): catalogue tracks are audio uploads, so
+    // whether each has an associated official music video is resolved
+    // in the background and the badge appears beside the artist as
+    // answers land. Remembered answers — the repository keeps them
+    // on disk — seed the set synchronously, so a known album badges
+    // in the first frame and only unknown tracks are asked about, in
+    // track order so the visible rows resolve first. The repository
+    // shares each resolution with the row asking for the same track
+    // and holds the concurrency limit, so no gate is needed here.
+    // Rows elsewhere (Home, Search, Library) resolve theirs in
+    // SongRow itself.
+    var videoBadgeIds by remember(page.browseId) {
+        mutableStateOf<Set<String>>(
+            rawSongs.filter { YtMusicRepository.cachedOfficialVideo(it.videoId) == true }
+                .mapTo(HashSet()) { it.videoId },
+        )
+    }
+    val hideVideoBadge by AppSettings.hideVideoBadge.collectAsStateWithLifecycle()
+    LaunchedEffect(page.browseId, rawSongs.map { it.videoId }, hideVideoBadge) {
+        if (hideVideoBadge) return@LaunchedEffect
+        val candidates = rawSongs.filter { !it.isVideo && !it.hasVideo && !it.isPodcast }
+        // The track list usually lands after the seed above ran, so
+        // remembered yeses are folded in here too, all at once and
+        // before any network ask.
+        val remembered = candidates
+            .filter { YtMusicRepository.cachedOfficialVideo(it.videoId) == true }
+            .map { it.videoId }
+        if (remembered.isNotEmpty()) videoBadgeIds = videoBadgeIds + remembered
+        val pending = candidates.filter {
+            YtMusicRepository.cachedOfficialVideo(it.videoId) == null
+        }
+        if (pending.isEmpty()) return@LaunchedEffect
+        coroutineScope {
+            pending.map { song ->
+                async {
+                    var has = YtMusicRepository.hasOfficialVideo(song)
+                    // Unsettled (YouTube did not answer) is not a
+                    // no: retry while the page is open, as the rows
+                    // themselves do, so a throttled album fills its
+                    // badges in instead of keeping the gaps.
+                    var retries = 0
+                    while (!has && retries < 2 &&
+                        YtMusicRepository.cachedOfficialVideo(song.videoId) == null
+                    ) {
+                        retries++
+                        kotlinx.coroutines.delay(4_000L * retries)
+                        has = YtMusicRepository.hasOfficialVideo(song)
+                    }
+                    if (has) {
+                        videoBadgeIds = videoBadgeIds + song.videoId
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+    // Apple Music's popular-track star : the album's most
+    // played few carry a small grey star beside their number, the
+    // number kept. Asked in the background once the track list is
+    // in, cached in the repository; the switch beside the video
+    // and explicit badge switches turns it off.
+    var popularStarIds by remember(page.browseId) { mutableStateOf<Set<String>>(emptySet()) }
+    val popularMarkerMode by AppSettings.popularMarkerMode.collectAsStateWithLifecycle()
+    LaunchedEffect(page.browseId, rawSongs.map { it.videoId }, popularMarkerMode) {
+        if (popularMarkerMode == PopularMarkerMode.NONE || page.type != BrowseType.ALBUM || rawSongs.isEmpty()) {
+            popularStarIds = emptySet()
+            return@LaunchedEffect
+        }
+        popularStarIds = runCatching {
+            YtMusicRepository.popularTrackIds(rawSongs)
+        }.getOrDefault(emptySet())
+    }
+    // Spotify's album footer — release date, song count and total length,
+    // copyright under them — drawn after the last track. The count and the
+    // length are the page's own rows; the full date and the copyright line
+    // YouTube never states, so they are asked of Apple's catalogue, matched
+    // strictly (see AlbumReleaseInfoRepository) and simply absent when no
+    // album there provably is this one. Catalogue albums only: a local
+    // grouping keeps the count and length, with no borrowed date.
+    var releaseInfo by remember(page.browseId) { mutableStateOf<AlbumReleaseInfo?>(null) }
+    // The footer's switch, beside the badge and popular-star switches in
+    // settings; off hides the footer and skips the catalogue lookup.
+    val showAlbumExtraInfo by AppSettings.showAlbumExtraInfo.collectAsStateWithLifecycle()
+    val footerCredit = page.headerLines(rawSongs.size).first
+        .ifBlank { rawSongs.firstOrNull()?.artist.orEmpty() }
+    LaunchedEffect(page.browseId, page.title, footerCredit, rawSongs.size, page.continuation, showAlbumExtraInfo) {
+        if (!showAlbumExtraInfo || page.type != BrowseType.ALBUM || rawSongs.isEmpty() || page.continuation != null ||
+            !(page.browseId.startsWith("MPRE") || page.browseId.startsWith("OLAK") ||
+                page.browseId.startsWith("VLOLAK"))
+        ) {
+            return@LaunchedEffect
+        }
+        releaseInfo = AlbumReleaseInfoRepository.infoFor(
+            browseId = page.browseId,
+            title = page.title,
+            artists = listOf(footerCredit, rawSongs.firstOrNull()?.artist.orEmpty()),
+            year = page.releaseYear(),
+            trackCount = rawSongs.size,
+        ) ?: releaseInfo
+    }
     val disableArtistVideo by AppSettings.disableArtistVideo.collectAsStateWithLifecycle()
     // Whether the top release card's album is already saved isn't on the shelf
     // item; it is read off the album once, as soon as the card is known.
@@ -494,34 +609,47 @@ fun DetailScreen(
     // Animated cover art on the header, the same feature the player has.
     // Albums only: a playlist's artwork is a collage and an artist page's is a
     // photograph, and neither is something a label publishes a canvas for.
-    val canvasEnabled by AppSettings.animatedCanvas.collectAsStateWithLifecycle()
+    val animatedCanvas by AppSettings.animatedCanvas.collectAsStateWithLifecycle()
+    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
+    // Fork v7: animated album cover honours reduce-animation too.
+    val canvasEnabled = animatedCanvas && !reduceAnimation
     val fullBleedArtwork by AppSettings.fullBleedDetailArtwork.collectAsStateWithLifecycle()
-    val prioritizeSpotifyCanvas by AppSettings.effectivePrioritizeSpotifyCanvas.collectAsStateWithLifecycle()
-    val disableSpotifyCanvas by AppSettings.disableSpotifyCanvas.collectAsStateWithLifecycle()
     // The credit line the header shows is the artist as far as the catalogue
     // services are concerned. A browse card's subtitle sometimes omits it, in
     // which case the tracks themselves know who it is.
     val credit = page.headerLines(songs.size).first.ifBlank { songs.firstOrNull()?.artist.orEmpty() }
     var canvas by remember(page.browseId) { mutableStateOf<CanvasArtwork?>(null) }
-    LaunchedEffect(page.browseId, page.title, credit, canvasEnabled, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
+    LaunchedEffect(page.browseId, page.title, credit, canvasEnabled) {
         // An artist's clip is set below, by the lookup that finds it.
         if (isArtist) return@LaunchedEffect
         if (!canvasEnabled || page.type != BrowseType.ALBUM) {
             canvas = null
             return@LaunchedEffect
         }
+        // Fork: on the album page the cover only ever animates with Apple
+        // Music's animated cover — never a Spotify Canvas. Both lookups
+        // below are Apple-only (see CanvasRepository.canvasForAlbum).
         // As on the player: the credit fills in once the tracks load, so this
         // can run twice. Keep a clip that is already playing if the second
         // pass comes back empty.
-        if (disableSpotifyCanvas && canvas?.source == CanvasSource.SPOTIFY) canvas = null
-        canvas = CanvasRepository.canvasForAlbum(page.title, credit) ?: canvas
+        if (canvas != null && canvas?.source != CanvasSource.APPLE) canvas = null
+        // Fork: album animated cover broke when the header credit
+        // carried the kind word ("Rachel Chinouriri, Álbum") — the
+        // tracks know the clean artist. Fall back to the first
+        // track's animated cover if the album lookup misses.
+        val canvasCredit = songs.firstOrNull()?.artist?.takeIf { it.isNotBlank() } ?: credit
+        canvas = CanvasRepository.canvasForAlbum(page.title, canvasCredit)
+            ?: songs.firstOrNull()?.let { CanvasRepository.animatedCoverForAlbumTrack(it, page.title) }
+            ?: canvas
     }
     // An artist's clip comes with the same Apple lookup as its photograph.
     val artistVideo = if (disableArtistVideo) null else appleArt?.videoUrl
     LaunchedEffect(artistVideo, canvasEnabled, disableArtistVideo) {
         if (isArtist) canvas = artistVideo?.takeIf { canvasEnabled && !disableArtistVideo }?.let { CanvasArtwork(url = it) }
     }
-    val visibleCanvas = canvas?.takeIf { !disableSpotifyCanvas || it.source != CanvasSource.SPOTIFY }
+    // Album header: Apple animated cover only. An artist page's clip is
+    // Apple's artist video and keeps its own source tag.
+    val visibleCanvas = if (isArtist) canvas else canvas?.takeIf { it.source == CanvasSource.APPLE }
 
     // Opening the search carries the page up to it, so the field lands just
     // clear of the frosted bar with the tracks under it rather than at the foot
@@ -787,11 +915,11 @@ fun DetailScreen(
                         val song = entry.value
                         val isCurrent = isCurrentRow(song)
                         SongRow(
-                            song = if (numbered) {
-                                song
-                            } else {
-                                song.copy(thumbnailUrl = song.thumbnailUrl ?: page.thumbnailUrl)
-                            },
+                            song = song.copy(
+                                thumbnailUrl = if (numbered) song.thumbnailUrl
+                                else song.thumbnailUrl ?: page.thumbnailUrl,
+                                hasVideo = song.hasVideo || song.videoId in videoBadgeIds,
+                            ),
                             onClick = {
                                 onSongClick(queue, position)
                             },
@@ -801,6 +929,15 @@ fun DetailScreen(
                             // The track's place on the release, not its place in
                             // what the filter — or a sort — left standing.
                             trackNumber = originalTrackNumbers[song.videoId].takeIf { numbered },
+                            popularMarker = if (numbered && song.videoId in popularStarIds) {
+                                when (popularMarkerMode) {
+                                    PopularMarkerMode.DOT -> PopularMarker.DOT
+                                    PopularMarkerMode.STAR -> PopularMarker.STAR
+                                    PopularMarkerMode.NONE -> PopularMarker.NONE
+                                }
+                            } else {
+                                PopularMarker.NONE
+                            },
                             subtitleColor = palette.onBackgroundVariant,
                             downloadedTint = downloadedTint,
                             isCurrent = isCurrent,
@@ -818,6 +955,23 @@ fun DetailScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // The album footer, after the last track: only once the whole
+            // listing is in (a continuation still filling would make the
+            // count and length short of the release), and not under a
+            // filter, where it would sit after a subset of the tracks.
+            if (showAlbumExtraInfo && page.type == BrowseType.ALBUM && folder == null &&
+                rawSongs.isNotEmpty() && page.continuation == null && query.isBlank()
+            ) {
+                item(key = "album-footer") {
+                    AlbumFooter(
+                        page = page,
+                        songs = rawSongs,
+                        info = releaseInfo,
+                        palette = palette,
+                    )
                 }
             }
 
@@ -1022,9 +1176,13 @@ private fun ReleaseHeader(
             Modifier
                 .size(sleeveSize)
                 .shadow(SLEEVE_SHADOW, SLEEVE_SHAPE)
+                .clip(SLEEVE_SHAPE)
                 .background(palette.elevated)
                 .thumbnailBorder(SLEEVE_SHAPE),
         ) {
+            // Fork v7: still first, crossfade to the animated cover as it
+            // covers the frame — no layout jump, no flash.
+            var framedCanvasCover by remember(canvas) { mutableStateOf(0f) }
             // A cover that isn't there, or wouldn't load — a device folder, a
             // playlist with nothing on it yet, files with no picture — gets a
             // placeholder sleeve rather than an empty square. Not shown while a
@@ -1043,15 +1201,16 @@ private fun ReleaseHeader(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onState = { artFailed = it is AsyncImagePainter.State.Error },
-                modifier = Modifier.matchParentSize(),
+                modifier = Modifier.matchParentSize().graphicsLayer { alpha = 1f - framedCanvasCover },
             )
-            // Animated cover art, inside the same frame. Always running:
-            // unlike the player's sleeve there is no transport here to follow,
-            // and the page is only up while it's being read.
+            // Animated cover art, inside the same square frame, looped and
+            // silent. Always running while the header is composed; leaving
+            // the page or scrolling it away disposes the player.
             canvas?.let { clip ->
                 CanvasArtworkPlayer(
                     canvas = clip,
                     isPlaying = true,
+                    onCoverChanged = { framedCanvasCover = it },
                     modifier = Modifier.matchParentSize(),
                 )
             }
@@ -2104,13 +2263,29 @@ private fun CompactSongRow(
                 style = MaterialTheme.typography.titleMedium,
                 color = if (isCurrent) palette.accent else palette.onBackground,
             )
-            Text(
-                text = song.artist,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.onBackgroundVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val showVideoBadge = rememberHasVideo(
+                    videoId = song.videoId.takeUnless { song.isPodcast },
+                    isVideo = song.isVideo,
+                    known = isSelfBadgingOfficialVideo(
+                        song.isOfficialMusicVideo, song.isVideo, song.title,
+                    ) ||
+                        (song.hasVideo && !song.isVideo),
+                    title = song.title,
+                    artist = song.artist,
+                )
+                if (showVideoBadge && !LocalHideVideoBadge.current) {
+                    VideoBadge(palette.onBackgroundVariant)
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    text = song.artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.onBackgroundVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (downloadedTint != null) {
             DownloadedBadge(song.videoId, downloadedTint)
@@ -2169,13 +2344,29 @@ private fun SuggestedSongRow(
                 color = if (isCurrent) palette.accent else palette.onBackground,
             )
             Spacer(Modifier.height(2.dp))
-            Text(
-                text = song.artist,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.onBackgroundVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val showVideoBadge = rememberHasVideo(
+                    videoId = song.videoId.takeUnless { song.isPodcast },
+                    isVideo = song.isVideo,
+                    known = isSelfBadgingOfficialVideo(
+                        song.isOfficialMusicVideo, song.isVideo, song.title,
+                    ) ||
+                        (song.hasVideo && !song.isVideo),
+                    title = song.title,
+                    artist = song.artist,
+                )
+                if (showVideoBadge && !LocalHideVideoBadge.current) {
+                    VideoBadge(palette.onBackgroundVariant)
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    text = song.artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.onBackgroundVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (downloadedTint != null) {
             DownloadedBadge(song.videoId, downloadedTint)
@@ -2458,6 +2649,86 @@ private fun ArtistShelfGridPage(
     }
 }
 
+/** The release year YouTube's subtitle states — "Album • Artist • 2025" — or null. */
+private fun DetailPage.releaseYear(): Int? =
+    subtitle.split("•", "·").map { it.trim() }
+        .lastOrNull { it.length == 4 && it.all(Char::isDigit) }?.toIntOrNull()
+
+/**
+ * Spotify's album footer, after the last track and left-aligned: the release
+ * date in bold on the page's primary ink, then "9 songs, 20 min 29 s" and
+ * the copyright / label line in the secondary tone. Every line is only what
+ * a source actually stated — the full date and copyright from Apple's
+ * catalogue ([AlbumReleaseInfo]), falling back to the year YouTube's header
+ * gave, the count and length summed over the page's own rows, and no length
+ * at all when a row carries no duration to sum.
+ */
+@Composable
+private fun AlbumFooter(
+    page: DetailPage,
+    songs: List<Song>,
+    info: AlbumReleaseInfo?,
+    palette: ArtworkPalette,
+) {
+    val locale = LocalConfiguration.current.locales[0]
+    val date = info?.releaseDate?.let {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale).format(it)
+    } ?: page.releaseYear()?.toString()
+    val totalSeconds = songs.sumOf { it.durationMillis() } / 1_000
+    val duration = when {
+        songs.any { it.durationMillis() <= 0L } || totalSeconds <= 0L -> null
+        totalSeconds >= 3_600L -> stringResource(
+            R.string.hours_minutes_short,
+            (totalSeconds / 3_600L).toInt(),
+            ((totalSeconds % 3_600L) / 60L).toInt(),
+        )
+        totalSeconds >= 60L && totalSeconds % 60L > 0L ->
+            stringResource(R.string.minutes_short, (totalSeconds / 60L).toInt()) + " " +
+                stringResource(R.string.seconds_short, (totalSeconds % 60L).toInt())
+        totalSeconds >= 60L -> stringResource(R.string.minutes_short, (totalSeconds / 60L).toInt())
+        else -> stringResource(R.string.seconds_short, totalSeconds.toInt())
+    }
+    val count = pluralStringResource(R.plurals.song_count_plural, songs.size, songs.size)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = PAGE_GUTTER, end = PAGE_GUTTER, top = 28.dp, bottom = 32.dp),
+        horizontalAlignment = Alignment.Start,
+    ) {
+        if (date != null) {
+            Text(
+                text = date,
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.onBackground,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+        Text(
+            text = if (duration != null) {
+                stringResource(R.string.song_count_with_duration, count, duration)
+            } else {
+                count
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 13.sp,
+            color = palette.onBackgroundVariant,
+        )
+        val copyright = info?.copyright
+        if (copyright != null) {
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = copyright,
+                style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = palette.onBackgroundVariant,
+            )
+        }
+    }
+}
+
 /**
  * Splits the one subtitle a browse row hands over — "Album • Travis Scott •
  * 2023", or sometimes just "Travis Scott" — into the credit line and the
@@ -2470,7 +2741,7 @@ private fun ArtistShelfGridPage(
 @Composable
 private fun DetailPage.headerLines(trackCount: Int, playtime: String? = null): Pair<String, String> {
     val parts = subtitle.split("•", "·").map { it.trim() }.filter { it.isNotEmpty() }
-    val year = parts.lastOrNull { it.length == 4 && it.all(Char::isDigit) }
+    val year = releaseYear()?.toString()
     val kind = parts.firstOrNull { it.lowercase(Locale.ROOT) in KIND_WORDS }
     val credit = parts.filter { it != year && it != kind }.joinToString(", ")
     // Title case, "Playlist · 2022 · 10 Tracks · 38 min" — except the
@@ -2513,6 +2784,10 @@ private fun String.capitalizeWords(): String =
 /** Subtitle words that name what a page *is* rather than who made it. */
 private val KIND_WORDS = setOf(
     "album", "single", "ep", "playlist", "artist", "podcast", "episode", "song", "video",
+    // Fork: localized kind words leaked into the credit (", Álbum")
+    // and broke the album canvas lookup.
+    "álbum", "sencillo", "lista de reproducción", "artista", "episodio", "canción", "vídeo",
+    "álbumes", "singles",
 )
 
 @Composable

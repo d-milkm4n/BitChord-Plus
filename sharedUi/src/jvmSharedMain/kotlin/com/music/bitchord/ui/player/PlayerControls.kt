@@ -14,6 +14,8 @@ import com.music.bitchord.sharedui.resources.*
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.expandVertically
 import dev.chrisbanes.haze.HazeState
 import com.music.bitchord.ui.components.liveMenuFrost
@@ -71,6 +73,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CastConnected
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -249,13 +252,18 @@ internal fun PlayerScrubber(
     val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
     // One clock for the bar and the "Mixing" label, so they breathe on the same beat.
     val mixPulse = rememberMixPulse({ mixBlend.value }, enabled = !reduceAnimation)
+    // Karaoke preparing wears the same travelling light beam as a
+    // version/video load, so the wait reads as loading, not stuck.
+    val karaokeOn by PlayerSettings.karaokeEnabled.collectAsStateWithLifecycle()
+    val karaokeStatus by PlayerSettings.karaokeStatus.collectAsStateWithLifecycle()
+    val karaokeLoading = karaokeOn && karaokeStatus == KaraokeStatus.Preparing
     Column(Modifier.fillMaxWidth()) {
         val ink = sliderInk()
         ThinSlider(
             value = shown,
             onValueChange = onScrub,
             onValueChangeFinished = onScrubFinished,
-            loading = loading,
+            loading = loading || karaokeLoading,
             mixing = mixing,
             mixPulse = mixPulse,
             transitionWindow = transitionWindow,
@@ -567,16 +575,44 @@ internal fun BestPartPill(
     // the next song, not this one's best part.
     val mixing by PlayerSettings.smartMixInProgress.collectAsStateWithLifecycle()
 
+    // Fork v7: the pill auto-hides after 2 s without a player touch, fading
+    // and sliding down; any observed touch (or a new track) wakes it and
+    // restarts the timer. Touches are observed, never consumed, upstream.
+    val wake by PlayerSettings.bestPartWake.collectAsStateWithLifecycle()
+    var awake by remember(song.videoId) { mutableStateOf(true) }
+    LaunchedEffect(song.videoId, wake) {
+        awake = true
+        delay(BEST_PART_AWAKE_MS)
+        awake = false
+    }
+
     val haptics = rememberHaptics()
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val autoMixHold = rememberAutoMixFrostHold()
+    val pillVisible = at != null && ahead && !heard && !mixing && awake
+    // Fork v12.3.7 : «cuando aparece o se oculta no tiene
+    // transparencia». AnimatedVisibility's fade is a layer alpha, and the
+    // pill's vibrant-chrome blend layers composite straight past it, so
+    // the pill popped in and out solid. The fade is driven by hand and
+    // multiplied into every colour the pill paints (frost, disc fill,
+    // rim, glyph, label), which no blend layer can skip.
+    val pillFade = remember { Animatable(0f) }
+    LaunchedEffect(pillVisible) {
+        pillFade.animateTo(
+            if (pillVisible) 1f else 0f,
+            tween(BEST_PART_FADE_MS),
+        )
+    }
+    val fade = pillFade.value
     AnimatedVisibility(
-        visible = at != null && ahead && !heard && !mixing,
-        // A fade either way. The room it takes opens and closes around the
-        // fade, so the stats over it glide instead of jumping.
+        visible = pillVisible,
+        // Downward drift either way (fork v7): it sinks away when idle
+        // and rises back on touch, fading through [fade] above. The room
+        // it takes opens and closes around the fade, so the stats over
+        // it glide instead of jumping.
         enter = expandVertically(tween(BEST_PART_FADE_MS)) +
-            fadeIn(tween(BEST_PART_FADE_MS, delayMillis = BEST_PART_FADE_MS / 2)),
-        exit = fadeOut(tween(BEST_PART_FADE_MS)) +
+            slideInVertically(tween(BEST_PART_FADE_MS)) { it / 2 },
+        exit = slideOutVertically(tween(BEST_PART_FADE_MS)) { it / 2 } +
             shrinkVertically(tween(BEST_PART_FADE_MS, delayMillis = BEST_PART_FADE_MS / 2)),
         modifier = modifier,
     ) {
@@ -587,9 +623,14 @@ internal fun BestPartPill(
         Box(
             modifier = Modifier
                 .padding(top = 8.dp)
+                // Fork v12.5.3 : «borra esa sombra». The haze
+                // layer painted a straight dark rectangle behind the
+                // pill and clipping it did not kill it on a slower phone.
+                // No haze on this pill at all: a flat translucent fill
+                // clipped to the pill shape, nothing behind it.
                 .clip(shape)
-                .glassFrost(hazeState, flat = reduceDynamicBlur || overlayOpen() || autoMixHold())
-                .clickable(role = Role.Button) {
+                .glassFrost(hazeState, flat = true, alphaScale = fade)
+                .clickable(enabled = awake, role = Role.Button) {
                     val target = at ?: return@clickable
                     haptics.play(Haptic.Tap)
                     heard = true
@@ -603,9 +644,9 @@ internal fun BestPartPill(
                 Modifier
                     .matchParentSize()
                     .vibrantChrome(chrome)
-                    .background(discFill(chrome)),
+                    .background(discFill(chrome, alpha = CIRCLE_DISC_ALPHA * fade)),
             )
-            Box(Modifier.matchParentSize().glassRim(shape))
+            Box(Modifier.matchParentSize().glassRim(shape, alphaScale = fade))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 12.dp, end = 15.dp, top = 7.dp, bottom = 7.dp),
@@ -613,7 +654,7 @@ internal fun BestPartPill(
                 Icon(
                     imageVector = BitChordIcons.MusicNote,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = Color.White.copy(alpha = fade),
                     modifier = Modifier.size(15.dp),
                 )
                 Spacer(Modifier.width(6.dp))
@@ -621,7 +662,7 @@ internal fun BestPartPill(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.W700,
-                    color = Color.White,
+                    color = Color.White.copy(alpha = fade),
                     maxLines = 1,
                 )
             }
@@ -635,7 +676,10 @@ private const val AHEAD_SLACK_MS = 400L
 /** How far into the best part a playhead still counts as having heard it. */
 private const val HEARD_WINDOW_MS = 20_000L
 
-private const val BEST_PART_FADE_MS = 280
+private const val BEST_PART_FADE_MS = 420
+
+/** Fork v7: idle time before the Best Part pill fades away. */
+private const val BEST_PART_AWAKE_MS = 2_000L
 
 /** Thinner than the menu's slab, so the glass reads as glass over the artwork. */
 private const val GLASS_SLAB_ALPHA = 0.38f
@@ -1297,11 +1341,16 @@ internal fun rememberAutoMixFrostHold(): () -> Boolean {
  * over it, which blur the player live themselves) and a missing [hazeState]
  * draw the slab alone, thicker, and blur nothing.
  */
-internal fun Modifier.glassFrost(hazeState: HazeState?, flat: Boolean): Modifier =
+@Composable
+internal fun Modifier.glassFrost(
+    hazeState: HazeState?,
+    flat: Boolean,
+    alphaScale: Float = 1f,
+): Modifier =
     if (flat || hazeState == null) {
-        background(MenuFrostDark.copy(alpha = GLASS_FLAT_ALPHA))
+        background(MenuFrostDark.copy(alpha = GLASS_FLAT_ALPHA * alphaScale))
     } else {
-        liveMenuFrost(hazeState, MenuFrostDark, alpha = GLASS_SLAB_ALPHA)
+        liveMenuFrost(hazeState, MenuFrostDark, alpha = GLASS_SLAB_ALPHA * alphaScale)
     }
 
 /**
@@ -1309,11 +1358,11 @@ internal fun Modifier.glassFrost(hazeState: HazeState?, flat: Boolean): Modifier
  * catch it. One rim for the Best Part pill and the star and ⋯ discs, so they
  * read as the same material.
  */
-internal fun Modifier.glassRim(shape: Shape): Modifier = border(
+internal fun Modifier.glassRim(shape: Shape, alphaScale: Float = 1f): Modifier = border(
     width = 1.dp,
     brush = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = 0.42f),
-        1f to Color.White.copy(alpha = 0.14f),
+        0f to Color.White.copy(alpha = 0.42f * alphaScale),
+        1f to Color.White.copy(alpha = 0.14f * alphaScale),
     ),
     shape = shape,
 )
@@ -1616,7 +1665,7 @@ private fun rememberOutputGlyph(): OutputGlyph {
             // No active row is the phone too — the caption under the pill
             // says "This phone" in the same case. AirPlay rather than a phone:
             // on the phone itself the button's job is to send it elsewhere.
-            null, AudioOutputKind.PHONE -> OutputGlyph(BitChordIcons.AirPlay, PILL_OUTPUT_AIRPLAY_SIZE)
+            null, AudioOutputKind.PHONE -> if (PlayerSettings.castIconGoogle.collectAsStateWithLifecycle().value) OutputGlyph(Icons.Rounded.Cast, PILL_OUTPUT_WIDE_SIZE) else OutputGlyph(BitChordIcons.AirPlay, PILL_OUTPUT_AIRPLAY_SIZE)
             AudioOutputKind.BLUETOOTH -> when (active.form) {
                 BluetoothForm.BUDS -> OutputGlyph(vectorResource(Res.drawable.ic_output_buds), PILL_OUTPUT_BUDS_SIZE)
                 BluetoothForm.SPEAKER -> OutputGlyph(vectorResource(Res.drawable.ic_output_speaker))
@@ -1761,6 +1810,8 @@ internal fun OutputCaption(
 ) {
     val badge = rememberPartyBadge()
     val outputName = rememberAudioOutputName(accountName)
+    // Fork v7: nothing to say while the phone itself plays.
+    if (!badge.inParty && outputName == null) return
     val pcs by PlayerPlatform.host.connectOutputs.collectAsStateWithLifecycle()
     val pc = pcs.firstOrNull { it.active }
     val outputFormat by PlayerPlatform.host.outputFormat.collectAsStateWithLifecycle()
@@ -1779,7 +1830,7 @@ internal fun OutputCaption(
         .clickable { if (badge.inParty) onOpenMembers() else onOpenOutput() }
     if (!badge.inParty && pc == null && (outputFormat.bitPerfect || outputFormat.dacLimited)) {
         ShimmerText(
-            text = outputName,
+            text = outputName.orEmpty(),
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1789,7 +1840,7 @@ internal fun OutputCaption(
         )
     } else {
         Text(
-            text = if (badge.inParty) jamName else outputName,
+            text = if (badge.inParty) jamName else outputName.orEmpty(),
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
             color = chromeWhite(0.55f),
             maxLines = 1,
@@ -2580,4 +2631,10 @@ private fun TrackAnalysisState.localizedLabel(): String = when (this) {
     TrackAnalysisState.ANALYSING -> stringResource(Res.string.analysis_in_progress)
     TrackAnalysisState.WAITING -> stringResource(Res.string.waiting)
     TrackAnalysisState.FAILED -> stringResource(Res.string.failed)
+}
+
+/** Fork v12.1: Cast lock shortcut asks the player to open its output
+ * selector once the app is in front. */
+object PendingAudioOutput {
+    val requested = kotlinx.coroutines.flow.MutableStateFlow(false)
 }

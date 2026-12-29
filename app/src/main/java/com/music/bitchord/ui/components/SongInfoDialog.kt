@@ -1,6 +1,8 @@
 package com.music.bitchord.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,8 +16,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -27,6 +31,7 @@ import com.music.bitchord.R
 import com.music.bitchord.data.SongInfo
 import com.music.bitchord.data.SongInfoRepository
 import com.music.bitchord.data.compactCount
+import com.music.bitchord.data.formatReleaseDate
 import com.music.bitchord.data.model.Song
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -161,7 +166,10 @@ private fun SongInfoStandardRows(info: SongInfo?, song: Song) {
     val unavailable = stringResource(R.string.song_info_unavailable)
     val rows = listOf(
         R.string.song_info_album to (info?.album ?: song.albumName),
-        R.string.song_info_release_date to (info?.releaseDate ?: info?.releaseYear),
+        // The exact day when a source states one (dd/MM/yy), the bare year
+        // when that is all there is.
+        R.string.song_info_release_date to
+            (info?.releaseDate?.let(::formatReleaseDate) ?: info?.releaseYear),
         R.string.song_info_views to info?.views?.let(::compactCount),
         R.string.song_info_likes to info?.likes,
         R.string.song_info_comments to info?.comments,
@@ -177,24 +185,60 @@ private fun SongInfoStandardRows(info: SongInfo?, song: Song) {
     }
 }
 
-/** Label on the left, value on the right; a small spinner stands in for the value while it loads. */
+/**
+ * Label on the left, value on the right; a small spinner stands in for the
+ * value while it loads.
+ *
+ * The value is never the thing that gives: it stays on one line at full size,
+ * so a count can never wrap digit by digit the way "31M" did beside the long
+ * Spanish plays label, which used to take the whole row and leave the number
+ * a sliver. A value too long for its share of the row (a long album name)
+ * scrolls as a marquee instead of wrapping or ending in an ellipsis. The
+ * label takes what is left: shrunk a little to stay on one line where that
+ * suffices (German's one-word release-date label), wrapped over two lines
+ * where it does not.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SongInfoRow(label: String, value: String?) {
     val onSurface = MaterialTheme.colorScheme.onSurface
-    Row(
+    val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .heightIn(min = ACTION_HEIGHT)
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-            color = onSurface.copy(alpha = 0.6f),
-        )
-        Spacer(Modifier.width(12.dp))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+        val rowWidthPx = constraints.maxWidth
+        val valueCapPx = (rowWidthPx * VALUE_SHARE).toInt()
+        val fitted = remember(label, value, style, rowWidthPx, density) {
+            val gapPx = with(density) { 12.dp.roundToPx() }
+            val valuePx = value?.let {
+                measurer.measure(it, style, maxLines = 1, softWrap = false).size.width
+            } ?: with(density) { 14.dp.roundToPx() }
+            val labelRoomPx = rowWidthPx - gapPx - minOf(valuePx, valueCapPx)
+            val labelPx = measurer.measure(label, style, maxLines = 1, softWrap = false).size.width
+            val shrunk = if (labelPx > labelRoomPx && labelPx > 0) {
+                15f * labelRoomPx / labelPx
+            } else {
+                15f
+            }
+            // One smaller line where a slight shrink earns it, two full-size
+            // lines where the label is far too long for that to read well.
+            if (shrunk >= MIN_LABEL_SP) shrunk.sp to 1 else 15.sp to 2
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = label,
+                modifier = Modifier.weight(1f),
+                style = style.copy(fontSize = fitted.first),
+                color = onSurface.copy(alpha = 0.6f),
+                maxLines = fitted.second,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(12.dp))
             if (value == null) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
@@ -204,14 +248,25 @@ private fun SongInfoRow(label: String, value: String?) {
             } else {
                 Text(
                     text = value,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                    modifier = Modifier
+                        .widthIn(max = with(density) { valueCapPx.toDp() })
+                        .basicMarquee(initialDelayMillis = 1_500, repeatDelayMillis = 2_500),
+                    style = style,
                     color = onSurface,
                     textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
     }
 }
+
+/** The most of a row a value may take before it marquees; the label keeps the rest. */
+private const val VALUE_SHARE = 0.62f
+
+/** The smallest a label shrinks to stay on one line before it wraps instead. */
+private const val MIN_LABEL_SP = 12.5f
 
 @Composable
 private fun SongInfoCreditRow(role: String, names: String) {

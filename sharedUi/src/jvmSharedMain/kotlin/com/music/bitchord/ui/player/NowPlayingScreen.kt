@@ -11,6 +11,7 @@ import com.music.bitchord.ui.graphics.smootherStep
 import com.music.bitchord.playback.PlaybackPosition
 import com.music.bitchord.sharedui.resources.*
 
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
@@ -33,6 +34,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.clickable
@@ -55,6 +57,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -96,6 +99,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.stringArrayResource
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -129,6 +133,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -1078,6 +1083,14 @@ fun NowPlayingScreen(
     var showLyricsProviders by remember { mutableStateOf(false) }
     // Gated on the Bluetooth permission the first time — see [rememberOutputPicker].
     val openAudioOutput = rememberOutputPicker { showAudioOutput = true }
+    // Fork v12.1: Cast lock shortcut opens this selector.
+    val pendingOutput by PendingAudioOutput.requested.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingOutput) {
+        if (pendingOutput) {
+            PendingAudioOutput.requested.value = false
+            openAudioOutput()
+        }
+    }
     // Listening in a party whose host has taken the controls: the transport
     // keeps only play/pause, which from here moves this device alone.
     val controlsLocked = rememberControlsLocked()
@@ -1403,6 +1416,9 @@ fun NowPlayingScreen(
     // main player and keeps the transport hidden (see [SlidingPlayerDeck]).
     LaunchedEffect(lyricsOpen) {
         if (!lyricsOpen && lyricPicker.picking) lyricPicker.cancel()
+        // Fork v9: lyrics up is when Karaoke becomes likely; warm the stem
+        // model now so tapping the mic doesn't pay the session opening.
+        if (lyricsOpen) PlayerSettings.prewarmKaraoke()
     }
     // Nothing here resets [lyricsOpen] on a track change, deliberately. The
     // panel is a place, not a property of the track: someone reading along who
@@ -1936,6 +1952,20 @@ fun NowPlayingScreen(
             else -> infoTransition.cancelDrag()
         }
     }
+    // Fork v7: observe player touches in the Initial pass, never consuming
+    // them, so the Best Part pill can wake on any touch while every existing
+    // gesture (swipe, seek, buttons, karaoke, lyrics) behaves as before.
+    val observePlayerTouches = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            var wasPressed = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val pressed = event.changes.any { it.pressed }
+                if (pressed && !wasPressed) PlayerSettings.notePlayerTouch()
+                wasPressed = pressed
+            }
+        }
+    }
     val skipSwipeGesture = Modifier.pointerInput(showAudioPipeline, showCast, panelScrolling, controlsLocked, queueOpen) {
         if (showAudioPipeline || showCast || panelScrolling || queueOpen) return@pointerInput
         var total = 0f
@@ -2021,7 +2051,7 @@ fun NowPlayingScreen(
         if (!(sideways && !fullscreenInPlace)) {
             Spacer(Modifier.height(18.dp))
             Box(
-                modifier = Modifier.fillMaxWidth().height(20.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 0.dp),
                 contentAlignment = Alignment.TopCenter,
             ) {
                 OutputCaption(
@@ -2410,7 +2440,9 @@ fun NowPlayingScreen(
         if (videoFullscreen) {
             val versionAligning by PlayerSettings.versionAlignmentInProgress.collectAsStateWithLifecycle()
             val transitionWindow by PlayerSettings.smartTransitionWindow.collectAsStateWithLifecycle()
-            Box(modifier = Modifier.fillMaxSize().then(dockHost)) {
+            // Fork v12.3.8: touching anywhere - outside the video box too -
+            // wakes the quality button (and the Best Part pill).
+            Box(modifier = Modifier.fillMaxSize().then(observePlayerTouches).then(dockHost)) {
                 FullscreenVideoPlayer(
                     song = song,
                     isPlaying = isPlaying,
@@ -2564,7 +2596,9 @@ fun NowPlayingScreen(
                 }
             }
 
-            Box(modifier = Modifier.fillMaxSize().then(dockHost)) {
+            // Fork v12.3.8: touching anywhere - outside the video box too -
+            // wakes the quality button (and the Best Part pill).
+            Box(modifier = Modifier.fillMaxSize().then(observePlayerTouches).then(dockHost)) {
                 LandscapePlayerLayout(
                     pane = when {
                         lyricsOpen -> PlayerPane.Lyrics
@@ -2699,6 +2733,7 @@ fun NowPlayingScreen(
                                         drawContent()
                                     }
                                 }
+                                .then(observePlayerTouches)
                                 .then(skipSwipeGesture)
                                 .then(
                                     if (landscapeFullBleed) {
@@ -2751,7 +2786,14 @@ fun NowPlayingScreen(
                                                 shape = landscapeArtShape()
                                                 clip = true
                                             }
-                                            .background(Color.Black),
+                                            .background(Color.Black)
+                                            // Fork: tapping the picture goes
+                                            // full screen; no button.
+                                            .clickable(
+                                                enabled = !panelOpen,
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) { enterFullscreen() },
                                     ) {
                                         if (!videoRendered) VideoLoadingBackdrop(Modifier.fillMaxSize())
                                         MusicVideoSurface(
@@ -2762,8 +2804,6 @@ fun NowPlayingScreen(
                                         )
                                         if (!panelOpen) {
                                             VideoCornerControls(
-                                                fullscreen = false,
-                                                onToggleFullscreen = enterFullscreen,
                                                 onOpenQuality = { showVideoQuality = true },
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
@@ -2915,7 +2955,7 @@ fun NowPlayingScreen(
                                 )
                             },
                             romanizationToggle = {
-                                LyricsToggles(lyricsTranslation, lyrics, karaokeFeature, left = true)
+                                LyricsToggles(lyricsTranslation, lyrics, karaokeFeature, left = true, onOpenLyricsSources = { showLyricsProviders = true })
                             },
                             translationToggle = {
                                 LyricsToggles(lyricsTranslation, lyrics, karaokeFeature, left = false)
@@ -3090,6 +3130,34 @@ fun NowPlayingScreen(
                             .then(if (!frostOff) Modifier.hazeSource(queueHaze, zIndex = -1f) else Modifier)
                             .graphicsLayer { alpha = fullArtworkBackdropAlpha },
                     )
+                    // Fork v12.5.3 : «que el fondo del reproductor
+                    // tambien sea una reflexion del video». While a music
+                    // video plays, its own colours — sampled every
+                    // 200ms, no lag — glow over the whole backdrop,
+                    // blurred and saturated like the light round the
+                    // picture itself.
+                    if (videoMode) {
+                        val videoAmbient by PlayerPlatform.host.musicVideoAmbient
+                            .collectAsStateWithLifecycle()
+                        // Fork v12.3.4: the background is the video
+                        // itself, live and blurred by its tiny
+                        // sample size — no crossfade, which read as
+                        // a few stills swapping under a blur layer.
+                        val frame = videoAmbient
+                        if (frame != null) {
+                            Image(
+                                bitmap = frame,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                // Smooth upscale of the tiny blurred
+                                // sample: no visible source pixels.
+                                filterQuality = FilterQuality.High,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = 0.88f },
+                            )
+                        }
+                    }
                 }
 
                 // Mount once, behind the controls. A known portrait aspect changes the
@@ -3413,6 +3481,7 @@ fun NowPlayingScreen(
                             enabled = spotifyCanvasPresentation && !mixing,
                             onToggle = { spotifyCanvasControlsOpen = !spotifyCanvasControlsOpen },
                         )
+                        .then(observePlayerTouches)
                         .then(skipSwipeGesture),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -4385,7 +4454,13 @@ fun NowPlayingScreen(
                                         .graphicsLayer {
                                             alpha = (1f - p() * 2f).coerceIn(0f, 1f)
                                             translationX = swipeSettle.value * (1f - p())
-                                        },
+                                        }
+                                        // Fork: tapping the picture goes
+                                        // full screen; no button.
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { enterFullscreen() },
                                 ) {
                                     // Black with a spinner under the picture until
                                     // its first frame lands.
@@ -4405,8 +4480,6 @@ fun NowPlayingScreen(
                                             .clip(RoundedCornerShape(10.dp)),
                                     )
                                     VideoCornerControls(
-                                        fullscreen = false,
-                                        onToggleFullscreen = enterFullscreen,
                                         onOpenQuality = { showVideoQuality = true },
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
@@ -4546,7 +4619,9 @@ fun NowPlayingScreen(
                                 if (signedIn || song.usesDeviceLikes(signedIn)) {
                                     val liked = likeStatus == LikeStatus.LIKE
                                     CircleGlyph(
-                                        icon = if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
+                                        icon = if (PlayerSettings.likeHeart.collectAsStateWithLifecycle().value) {
+                                            if (liked) BitChordIcons.HeartFilled else BitChordIcons.Heart
+                                        } else if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
                                         contentDescription = stringResource(
                                             if (liked) Res.string.remove_from_liked else Res.string.like,
                                         ),
@@ -4683,6 +4758,7 @@ fun NowPlayingScreen(
                                     LyricsToggles(
                                         lyricsTranslation, lyrics, karaokeFeature, left = true,
                                         enabled = translateShown,
+                                        onOpenLyricsSources = { showLyricsProviders = true },
                                     )
                                 }
                                 Box(
@@ -4861,7 +4937,12 @@ fun NowPlayingScreen(
                     // Animated, so opening the lyrics panel eases the controls down
                     // to make room for the source label rather than snapping them.
                     val lyricSlot by animateDpAsState(
-                        targetValue = if (lyricsPreviewHidden && !lyricsOpen) 0.dp else lyricSlotHeight,
+                        // Fork v7: with lyrics open and no status line (the
+                        // old "Lyrics by …"), the slot collapses and the
+                        // scrubber rises into its place.
+                        targetValue = if ((lyricsPreviewHidden && !lyricsOpen) ||
+                            (lyricsOpen && lyricsTranslation.status.isBlank())
+                        ) 0.dp else lyricSlotHeight,
                         label = "lyricSlot",
                     )
                     Box(

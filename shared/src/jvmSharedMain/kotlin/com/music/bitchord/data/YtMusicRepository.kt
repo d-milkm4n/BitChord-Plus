@@ -5,6 +5,10 @@ import com.music.bitchord.data.innertube.Innertube
 import com.music.bitchord.data.innertube.InnertubeParser
 import com.music.bitchord.data.model.Account
 import com.music.bitchord.data.model.AccountChannel
+import com.music.bitchord.data.model.isNonVideoUploadTitle
+import com.music.bitchord.data.model.isSelfBadgingOfficialVideo
+import com.music.bitchord.data.model.isOfficialVideoChannel
+import com.music.bitchord.data.model.officialVideoVerdict
 import com.music.bitchord.data.model.isExactArtistMatch
 import com.music.bitchord.data.model.normalizedArtistName
 import com.music.bitchord.data.model.ArtistPage
@@ -28,14 +32,21 @@ import com.music.bitchord.data.model.VersionTimeMap
 import com.music.bitchord.data.model.WatchTarget
 import com.music.bitchord.data.sources.TrackMatcher
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -51,6 +62,57 @@ object YtMusicRepository {
     private val audioVersionCache = ConcurrentHashMap<String, Song>()
     // Cache for video version lookups from audio tracks (null means no video found).
     private val videoVersionCache = ConcurrentHashMap<String, Song?>()
+    // Spotify-style video badge answers, by audio track id, with when
+    // each was settled. Fork: these used to live only in memory — a
+    // "no" for five minutes, a "yes" for the process — so every cold
+    // start re-asked YouTube about every track on screen, two requests
+    // apiece, and an album's badges took minutes to land. Answers are
+    // now kept on disk too ([officialVideoCacheFile]): a yes for half
+    // a year (an official video does not un-happen), a settled no for
+    // a day (long enough that reopening an album asks nothing, short
+    // enough that a video released this week still badges soon). A
+    // no that never settled — the search failed — is still never
+    // remembered at all.
+    private val officialVideoCache = ConcurrentHashMap<String, Pair<Boolean, Long>>()
+    private const val OFFICIAL_VIDEO_YES_TTL_MS = 180L * 24 * 60 * 60 * 1000
+    private const val OFFICIAL_VIDEO_NO_TTL_MS = 6L * 60 * 60 * 1000
+    private const val OFFICIAL_VIDEO_CACHE_MAX = 5_000
+
+    /**
+     * Where badge answers are kept between runs — the phone's files
+     * directory, set by the app at startup (the same arrangement as
+     * [com.music.bitchord.data.lyrics.LyricsTranslation.cacheDir]).
+     * Null keeps them in memory only.
+     */
+    @Volatile
+    var officialVideoCacheFile: File? = null
+
+    @Volatile
+    private var officialVideoCacheLoaded = false
+    private val officialVideoCacheLock = Any()
+
+    // One resolution per track, shared by everyone who asks while it
+    // runs: an album page prefetches its whole track list and each
+    // visible row asks for itself, and without this the same track
+    // was resolved twice at once, doubling the requests competing
+    // for the same answer. The scope is the repository's own, so a
+    // row scrolling away cancels its wait, never the shared work.
+    private val officialVideoInFlight = ConcurrentHashMap<String, Deferred<Boolean>>()
+    private val officialVideoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // How many tracks resolve at once, whoever asked. One gate here
+    // replaces the separate per-screen ones, which stacked: the album
+    // prefetch's four and the rows' six ran side by side.
+    // Four, not sixteen: an album prefetch at sixteen simultaneous
+    // resolutions (two searches apiece) throttled itself — «solo
+    // marca uno de cada tantos», MAYHEM's Disease and Abracadabra
+    // among the missing.
+    private val officialVideoGate = Semaphore(4)
+
+    // Play counts by track id, for Apple Music's popular-track star
+    // on album pages; counts only grow, so a process-lifetime cache
+    // is plenty and reopening an album asks nothing again.
+    private val viewCountCache = ConcurrentHashMap<String, Long>()
 
     // (from, to) -> YouTube's own alignment between two versions, kept for
     // both directions so switching back lines up without asking again.
@@ -345,9 +407,8 @@ object YtMusicRepository {
     }
 
     /**
-     * The playlist shelves behind one mood/genre category. This result also
-     * supplies its tile artwork, so caching it avoids a second request when a
-     * user taps a category whose cover has already appeared.
+     * The playlist shelves behind one mood/genre category, cached so
+     * reopening a category in the same session is instant.
      */
     suspend fun moodGenreShelves(browseId: String, params: String?): Result<List<HomeShelf>> {
         val key = "$browseId:${params.orEmpty()}"
@@ -356,14 +417,6 @@ object YtMusicRepository {
             InnertubeParser.parseHome(Innertube.browse(browseId, params))
         }.also { result -> result.getOrNull()?.let { moodGenreShelfCache.putIfAbsent(key, it) } }
     }
-
-    /** A category card borrows the first real cover from the playlists it opens. */
-    suspend fun moodGenreArtwork(browseId: String, params: String?): Result<String?> =
-        moodGenreShelves(browseId, params).map { shelves ->
-            shelves.asSequence().flatMap { it.items.asSequence() }
-                .mapNotNull(ShelfItem::thumbnailUrl)
-                .firstOrNull()
-        }
 
     /** One page of a search response, with the token for its next page if present. */
     data class SearchPage(
@@ -521,6 +574,403 @@ object YtMusicRepository {
      * This is the inverse of [resolveAudio] - it finds the music video
      * for a catalogue track. Returns null when no video version is found.
      */
+    /**
+     * Whether this catalogue track has an official music video — the
+     * Spotify-style badge on album rows, whose tracks are audio
+     * uploads and so never say so themselves. Asked of the video
+     * search and YouTube's own pairing (see [resolveOfficialVideo]),
+     * under the strict official-video title filter either way.
+     * Answers are remembered on disk, so reopening an album — or the
+     * app — asks nothing again.
+     */
+    suspend fun hasOfficialVideo(song: Song): Boolean {
+        // Fork: «no todas las canciones tienen video oficial, solo
+        // deberia haber el distintivo en las que tienen video
+        // oficial de youtube». OMV typing alone badged nearly every
+        // song — YouTube types official-audio uploads OMV too, and
+        // strips the «(Official Audio)» that would give them away —
+        // so a row badges itself only when its title says official
+        // (music) video. A plain-titled video upload is judged on
+        // its raw YouTube title ([hasOfficialVideoUpload]); a
+        // catalogue track on its paired/searched candidate, judged
+        // the same way below. MAYHEM is the standing test: Disease,
+        // Abracadabra and Die With A Smile badge, the other eleven
+        // — official audio, every one — do not.
+        if (isSelfBadgingOfficialVideo(
+                song.isOfficialMusicVideo, song.isVideo, song.title,
+            )
+        ) {
+            rememberOfficialVideo(song.videoId, true)
+            return true
+        }
+        if (song.isPodcast) return false
+        if (song.isVideo) {
+            return hasOfficialVideoUpload(song.videoId, song.title, song.artist)
+        }
+        return hasOfficialVideo(song.videoId, song)
+    }
+
+    /**
+     * Whether this upload itself is the official music video, judged
+     * on its raw YouTube title and channel ([officialVideoVerdict]) —
+     * for a video row whose cleaned title says nothing either way.
+     * An unanswered lookup badges nothing and remembers nothing, so
+     * the row asks again next time rather than wearing a settled no.
+     */
+    suspend fun hasOfficialVideoUpload(
+        videoId: String,
+        title: String = "",
+        artist: String = "",
+    ): Boolean {
+        if (videoId.isBlank()) return false
+        cachedOfficialVideo(videoId)?.let { return it }
+        val verdict = officialVideoGate.withPermit {
+            verifyOfficialVideoCandidate(
+                Song(videoId, title, artist, null, isVideo = true),
+                artist,
+            )
+        } ?: return false
+        rememberOfficialVideo(videoId, verdict)
+        return verdict
+    }
+
+    /**
+     * Judges one candidate upload by its raw YouTube title and
+     * channel. Null when YouTube does not answer — unknown, which
+     * the caller must not remember as a no.
+     *
+     * [artist] is the credit the candidate has to belong to: a fan
+     * upload titled «… (Official Music Video)» states the right kind
+     * and is still not the official video, so the channel (or the
+     * credit YouTube Music itself gave the row, which maps a label
+     * channel like HYBE LABELS back to the artist) has to name them.
+     */
+    private suspend fun verifyOfficialVideoCandidate(
+        candidate: Song,
+        artist: String,
+    ): Boolean? {
+        val (rawTitle, author) = Innertube.oEmbed(candidate.videoId) ?: return null
+        if (!officialVideoVerdict(
+                rawTitle, author, artist, candidate.isOfficialMusicVideo,
+            )
+        ) {
+            return false
+        }
+        // Kind is not authority: a fan upload can title itself
+        // «(Official Music Video)» too. The upload badges only
+        // when YouTube Music types it OMV — its own statement that
+        // this is the official video — or the channel is the
+        // artist's, their label's or VEVO. The credit YouTube
+        // Music gave the search row no longer vouches on its own:
+        // it maps fan uploads to the artist just the same.
+        return candidate.isOfficialMusicVideo ||
+            isOfficialVideoChannel(author, artist)
+    }
+
+    /** [hasOfficialVideo] by id, with the row's credit for the fallback. */
+    suspend fun hasOfficialVideo(
+        videoId: String,
+        title: String = "",
+        artist: String = "",
+    ): Boolean = hasOfficialVideo(
+        videoId,
+        Song(videoId, title, artist, null).takeIf { title.isNotBlank() },
+    )
+
+    /**
+     * The badge answer already known for [videoId], without asking the
+     * network — null when nothing fresh is remembered. Rows read this
+     * synchronously so a known badge is on screen in the first frame
+     * instead of arriving whenever a lookup lands.
+     */
+    fun cachedOfficialVideo(videoId: String): Boolean? {
+        if (videoId.isBlank()) return null
+        loadOfficialVideoCache()
+        val (has, at) = officialVideoCache[videoId] ?: return null
+        val ttl = if (has) OFFICIAL_VIDEO_YES_TTL_MS else OFFICIAL_VIDEO_NO_TTL_MS
+        return has.takeIf { System.currentTimeMillis() - at < ttl }
+    }
+
+    /** Reads the on-disk badge answers in, ahead of the first row asking. */
+    fun warmOfficialVideoCache() = loadOfficialVideoCache()
+
+    private fun loadOfficialVideoCache() {
+        if (officialVideoCacheLoaded) return
+        val file = officialVideoCacheFile ?: return
+        synchronized(officialVideoCacheLock) {
+            if (officialVideoCacheLoaded) return
+            val lines = runCatching { if (file.isFile) file.readLines() else emptyList() }
+                .getOrDefault(emptyList())
+            val now = System.currentTimeMillis()
+            for (line in lines) {
+                val parts = line.split('\t')
+                if (parts.size != 3) continue
+                val at = parts[2].toLongOrNull() ?: continue
+                val has = parts[1] == "1"
+                val ttl = if (has) OFFICIAL_VIDEO_YES_TTL_MS else OFFICIAL_VIDEO_NO_TTL_MS
+                if (now - at < ttl) officialVideoCache[parts[0]] = has to at
+            }
+            // Answers are appended as they settle, so the file grows
+            // duplicates and stale entries between runs; rewrite it
+            // compacted whenever it has clearly outgrown the answers
+            // it holds.
+            if (lines.size > officialVideoCache.size * 2 + 64) {
+                writeOfficialVideoCache(file)
+            }
+            // Only once the answers are actually in: a caller that
+            // checks the flag before taking the lock must never see
+            // a half-read cache and ask the network instead.
+            officialVideoCacheLoaded = true
+        }
+    }
+
+    /** Caller holds [officialVideoCacheLock]. */
+    private fun writeOfficialVideoCache(file: File) {
+        val entries = officialVideoCache.entries
+            .sortedByDescending { it.value.second }
+            .take(OFFICIAL_VIDEO_CACHE_MAX)
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.writeText(
+                entries.joinToString("\n") { (id, answer) ->
+                    "$id\t${if (answer.first) 1 else 0}\t${answer.second}"
+                } + if (entries.isEmpty()) "" else "\n",
+            )
+        }
+    }
+
+    /** Remembers a settled badge answer in memory and on disk. */
+    private fun rememberOfficialVideo(videoId: String, has: Boolean) {
+        val at = System.currentTimeMillis()
+        officialVideoCache[videoId] = has to at
+        val file = officialVideoCacheFile ?: return
+        synchronized(officialVideoCacheLock) {
+            // Appended, not rewritten: an album settling eleven
+            // answers at once should not rewrite the whole file
+            // eleven times. Load-time compaction keeps it bounded.
+            runCatching {
+                file.parentFile?.mkdirs()
+                file.appendText("$videoId\t${if (has) 1 else 0}\t$at\n")
+            }
+        }
+    }
+
+    private suspend fun hasOfficialVideo(videoId: String, song: Song?): Boolean {
+        if (videoId.isBlank()) return false
+        cachedOfficialVideo(videoId)?.let { return it }
+        // A cached video version badges only once its raw title has
+        // been judged an official music video; the version the
+        // player's Song/Video switch found is very often the
+        // official audio, which is not a badge.
+        cachedVideoVersion(videoId)?.takeIf { it.isVideo }?.let { cached ->
+            if (verifyOfficialVideoCandidate(cached, song?.artist.orEmpty()) == true) {
+                rememberOfficialVideo(videoId, true)
+                return true
+            }
+        }
+        // Shared with every other asker for this track — see
+        // [officialVideoInFlight]. The first asker's credit is the
+        // one resolved with; rows and pages alike ask with the
+        // track's own title and artist.
+        val probe = song ?: Song(videoId, "", "", null)
+        val deferred = officialVideoInFlight.computeIfAbsent(videoId) { id ->
+            officialVideoScope.async {
+                officialVideoGate.withPermit { kotlinx.coroutines.withTimeoutOrNull(45_000L) { resolveOfficialVideo(id, probe) } ?: false }
+            }.also { running ->
+                running.invokeOnCompletion { officialVideoInFlight.remove(id, running) }
+            }
+        }
+        return deferred.await()
+    }
+
+    /**
+     * Asks YouTube whether [probe] has an official music video.
+     *
+     * Candidates come from YouTube's own Song/Video pairing first —
+     * the exact relationship the badge claims — and then from the
+     * video search, exact core title and shared artist only. Neither
+     * source badges on its own any more: the pairing points at the
+     * official audio for most album tracks, and search types that
+     * same audio OMV, so both badged nearly a whole album (MAYHEM:
+     * eleven official audios wearing the badge beside the three
+     * real videos). Every candidate is judged on its raw YouTube
+     * title and channel instead ([verifyOfficialVideoCandidate]),
+     * where «(Official Audio)» and «(Official Music Video)» are
+     * still written out. A vetoed candidate does not settle the
+     * track — the search may still surface the real video behind
+     * the audio — and an unanswered judgement settles nothing.
+     */
+    private suspend fun resolveOfficialVideo(videoId: String, probe: Song): Boolean {
+        var unknown = false
+        // One judgement per candidate, however many routes surface
+        // it: the paired upload and both searches routinely return
+        // the same official audio, and judging it three times —
+        // three oEmbed asks — is how an album of mostly audio-only
+        // tracks throttled itself into missing badges.
+        val judged = HashSet<String>()
+        if (Innertube.cookie != null) {
+            val paired = officialVersion(probe, wantAudio = false)
+            if (paired != null) {
+                videoVersionCache[videoId] = paired
+                if (paired.isVideo && !isNonVideoUploadTitle(paired.title) &&
+                    judged.add(paired.videoId)
+                ) {
+                    when (verifyOfficialVideoCandidate(paired, probe.artist)) {
+                        true -> {
+                            rememberOfficialVideo(videoId, true)
+                            return true
+                        }
+                        null -> unknown = true
+                        false -> Unit // Official audio, most likely; search on.
+                    }
+                }
+            }
+        }
+        var searchSettled = false
+        if (probe.title.isNotBlank() && probe.artist.isNotBlank()) {
+            val target = TrackMatcher.targetOf(probe)
+            // Ask for the official video by name first: a plain
+            // title+artist video search surfaces lyric/audio uploads
+            // ahead of it.
+            val badgeQueries = buildList {
+                val base = TrackMatcher.queries(target).firstOrNull()
+                if (base != null) {
+                    add("$base official video")
+                    add(base)
+                }
+            }
+            searchSettled = badgeQueries.isNotEmpty()
+            for (query in badgeQueries) {
+                var searchFailed = false
+                var result = search(query, SearchFilter.VIDEOS)
+                if (result.isFailure) {
+                    // One retry: a throttled first ask is not a "no".
+                    delay(800)
+                    result = search(query, SearchFilter.VIDEOS)
+                }
+                val candidates = result
+                    .onFailure { searchFailed = true }
+                    .getOrNull()
+                    ?.filterIsInstance<SearchResult.Track>()
+                    ?.map { it.song }
+                    ?.filter {
+                        // No title gate here any more: YouTube Music
+                        // cleans the packaging off, so a neutrally
+                        // titled real video («bad guy») reads exactly
+                        // like the official audio beside it, and the
+                        // old gate threw it away before its raw
+                        // title could be judged. Identity below and
+                        // the raw-title verdict do the judging.
+                        it.videoId != videoId && (it.isVideo || it.isOfficialMusicVideo)
+                    }
+                    .orEmpty()
+                if (searchFailed) searchSettled = false
+                // A candidate is only ever judged when its core title
+                // is exactly this song's and the artist is shared; a
+                // title that itself says official video may carry
+                // packaging around that core.
+                val exactCandidates = candidates.filter { candidate ->
+                    val wanted = TrackMatcher.searchableTitle(probe.title, probe.artist)
+                    val got = TrackMatcher.searchableTitle(candidate.title, candidate.artist)
+                    // The matcher's own identity judgement as well
+                    // as exact core title: it knows the packaging,
+                    // version markers and script bridges a plain
+                    // string equality misses, which is where other
+                    // albums' videos were being lost.
+                    val sameSong = wanted.isNotBlank() &&
+                        (got == wanted || (got.contains(wanted) &&
+                            com.music.bitchord.data.model.hasOfficialVideoTitle(candidate.title)) ||
+                            TrackMatcher.score(candidate, target) != null)
+                    sameSong &&
+                        (TrackMatcher.sharesArtist(probe.artist, candidate.artist) ||
+                            got.contains(TrackMatcher.primaryArtist(probe.artist)) ||
+                            // Channel credits run together: LadyGagaVEVO
+                            // is Lady Gaga, compacted.
+                            candidate.artist.lowercase().filter { it.isLetterOrDigit() }
+                                .contains(
+                                    TrackMatcher.primaryArtist(probe.artist)
+                                        .filter { it.isLetterOrDigit() },
+                                ))
+                }
+                // Best first, then the rest: the top exact match is
+                // often the official audio, with the real video a
+                // row or two below it, so a veto moves on instead of
+                // settling the track. Bounded, so a search full of
+                // exact-titled uploads costs a handful of judgements.
+                // A candidate whose cleaned title already states
+                // lyric/audio/visualiser/live is vetoed on sight —
+                // no oEmbed ask spent on it. Six judgements bound
+                // the rest: the real video, when there is one,
+                // sits among the first exact matches, behind the
+                // audio and the lyric upload at worst.
+                val ordered = (TrackMatcher.ranked(exactCandidates, target) +
+                    exactCandidates).distinctBy { it.videoId }
+                    .filter { !isNonVideoUploadTitle(it.title) && it.videoId !in judged }
+                    .take(6)
+                for (match in ordered) {
+                    judged.add(match.videoId)
+                    when (verifyOfficialVideoCandidate(match, probe.artist)) {
+                        true -> {
+                            videoVersionCache[videoId] = match
+                            rememberOfficialVideo(videoId, true)
+                            return true
+                        }
+                        null -> unknown = true
+                        false -> Unit
+                    }
+                }
+            }
+        }
+        // No Apple witness here, however tempting: Apple's
+        // music-video catalogue lists album visualisers as music
+        // videos — «Garden Of Eden», «WILDFLOWER» and «bye» all sit
+        // in it with no official video behind them — so asking it
+        // badged whole albums again (vc92, cache v8). YouTube's raw
+        // title and channel are the only witness that states what
+        // kind of upload a candidate actually is.
+        // A search that failed, a judgement YouTube did not answer,
+        // and a row with no credit to search with all say nothing
+        // about the song; only a settled "no" is remembered.
+        if (searchSettled && !unknown) rememberOfficialVideo(videoId, false)
+        return false
+    }
+
+    /**
+     * The album tracks Apple Music would star: the most played few,
+     * by each upload's own play count. Three or four on a full
+     * album, fewer on a short one, none when the counts do not come
+     * back for at least half the tracks — a star guessed from a
+     * partial answer would mark the wrong songs. Cached per track,
+     * so reopening the album asks nothing again.
+     */
+    suspend fun popularTrackIds(songs: List<Song>): Set<String> {
+        val tracks = songs.filter { !it.isPodcast && it.videoId.isNotBlank() }
+        if (tracks.size < 4) return emptySet()
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        val counts = coroutineScope {
+            tracks.map { song ->
+                async {
+                    val cached = viewCountCache[song.videoId]
+                    val count = cached ?: gate.withPermit {
+                        Innertube.viewCount(song.videoId)
+                    }?.also { viewCountCache[song.videoId] = it }
+                    song.videoId to count
+                }
+            }.awaitAll()
+        }.mapNotNull { (id, count) -> count?.let { id to it } }
+        if (counts.size < tracks.size / 2) return emptySet()
+        val starCount = when {
+            tracks.size >= 12 -> 4
+            tracks.size >= 7 -> 3
+            else -> 2
+        }
+        return counts.sortedByDescending { it.second }
+            .take(starCount)
+            .filter { it.second > 0 }
+            .map { it.first }
+            .toSet()
+    }
+
     suspend fun resolveVideo(song: Song): Song? {
         if (song.isVideo) return null
         videoVersionCache[song.videoId]?.let { return it }
@@ -730,10 +1180,40 @@ object YtMusicRepository {
      * queue often don't — and the credits in the player have to lead somewhere
      * either way. A track's own watch queue entry always names both.
      */
-    suspend fun trackLinks(videoId: String): Result<Song> = call("links:$videoId") {
-        InnertubeParser.parseWatchQueue(Innertube.next(videoId))
-            .firstOrNull { it.videoId == videoId }
-            ?: error("no watch entry for $videoId")
+    /**
+     * Fork v9: resolved album/artist links per track, kept for the session.
+     * The song menu used to pay a full watch-queue request every time it
+     * opened — "Open album" and "Open artist" sat greyed with a spinner
+     * while it landed, and reopening the same song's menu paid again. A
+     * track's album and artist do not change, so successes are cached and
+     * concurrent asks for the same track share one request; failures are
+     * not kept, so they retry.
+     */
+    private val trackLinksCache = ConcurrentHashMap<String, Song>()
+    private val trackLinksInFlight = ConcurrentHashMap<String, Deferred<Result<Song>>>()
+    private val trackLinksScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** The cached links for [videoId], synchronously, or null if unresolved. */
+    fun cachedTrackLinks(videoId: String): Song? = trackLinksCache[videoId]
+
+    suspend fun trackLinks(videoId: String): Result<Song> {
+        trackLinksCache[videoId]?.let { return Result.success(it) }
+        val deferred = trackLinksInFlight.computeIfAbsent(videoId) {
+            trackLinksScope.async {
+                call("links:$videoId") {
+                    InnertubeParser.parseWatchQueue(Innertube.next(videoId))
+                        .firstOrNull { it.videoId == videoId }
+                        ?: error("no watch entry for $videoId")
+                }.also { result ->
+                    result.getOrNull()?.let { song ->
+                        if (trackLinksCache.size > 512) trackLinksCache.clear()
+                        trackLinksCache[videoId] = song
+                    }
+                    trackLinksInFlight.remove(videoId)
+                }
+            }
+        }
+        return deferred.await()
     }
 
     /**

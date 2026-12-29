@@ -12,6 +12,7 @@ import com.music.bitchord.auth.profileId
 import com.music.bitchord.auth.sessionId
 import com.music.bitchord.auth.adjacentProfile
 import com.music.bitchord.data.AppUpdateChecker
+import com.music.bitchord.data.GeminiSearch
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.YtMusicRepository
@@ -270,6 +271,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * been submitted. These songs carry source track keys, so a tap plays the
      * addon's own stream with no YouTube lookup in between.
      */
+    /** Fork v11.5 Smart Search: the query actually searched (Gemini may
+     *  have translated a phrase); the field keeps what the user typed. */
+    private val _effectiveQuery = MutableStateFlow("")
+    val effectiveQuery: StateFlow<String> = _effectiveQuery.asStateFlow()
+
     private val _addonResults = MutableStateFlow<UiState<List<Song>>?>(null)
     val addonResults: StateFlow<UiState<List<Song>>?> = _addonResults.asStateFlow()
     private var addonSearchJob: Job? = null
@@ -1154,7 +1160,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     publishCreatedPlaylist(
                         playlistId = playlistId,
                         title = name,
-                        subtitle = if (song != null) "1 song" else "",
+                        subtitle = if (song != null) getApplication<Application>().resources
+                            .getQuantityString(R.plurals.song_count_plural, 1, 1) else "",
                         thumbnailUrl = song?.thumbnailUrl,
                     )
                 },
@@ -1279,7 +1286,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val created = UserPlaylist(
                             playlistId = playlistId,
                             title = name,
-                            subtitle = "${batches.sumOf { it.size }} songs",
+                            subtitle = batches.sumOf { it.size }.let { count ->
+                                getApplication<Application>().resources
+                                    .getQuantityString(R.plurals.song_count_plural, count, count)
+                            },
                             thumbnailUrl = null,
                         )
                         _playlists.value = listOf(created) +
@@ -1614,10 +1624,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Call when the library tab becomes visible. */
     fun onLibraryShown() {
         loadPlaylists()
+        // Fork v9: the first library load waits for this tab (or the
+        // deferred launch load below), not for process start.
+        if (_signedIn.value && _library.value !is UiState.Success) {
+            if (!libraryLoadStarted) {
+                libraryLoadStarted = true
+                loadLibrary()
+            }
+        }
         if (!libraryStale) return
         libraryStale = false
         if (_library.value is UiState.Success) refresh(Feed.LIBRARY)
     }
+
+    private var libraryLoadStarted = false
 
     init {
         startSearchPipeline()
@@ -1628,9 +1648,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // and the dozen-odd artwork browses after it went out at launch with
         // Home's own requests, to the same host, for a page not yet opened.
         if (_signedIn.value) {
-            loadLibrary()
             loadAccount()
-            loadPlaylists()
+            // Fork v9: Library and the playlist list used to go out at
+            // launch beside Home's own requests — three feeds to the same
+            // host competing with the page actually on screen, and the
+            // library answer is the heaviest of them. They load when the
+            // Library tab is first shown (onLibraryShown), when a picker
+            // asks, or after a short deferral so LikeState seeding and
+            // the picker are warm without costing the cold start.
+            viewModelScope.launch {
+                delay(DEFERRED_LIBRARY_MS)
+                if (_signedIn.value && !libraryLoadStarted) {
+                    libraryLoadStarted = true
+                    loadLibrary()
+                    loadPlaylists()
+                }
+            }
         }
         // Resume or roll back an account switch that died mid-flight.
         recoverPendingAccountTransition()
@@ -1840,38 +1873,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             },
             onFailure = { UiState.Error(it.friendly()) },
         )
+        // Fork v9: category cards wear generated art, so Explore is done
+        // when the category list lands — no per-card artwork browses.
         _explore.value = state
-        (state as? UiState.Success)?.data?.let(::loadMoodGenreArtwork)
-    }
-
-    /**
-     * Category buttons do not carry thumbnails themselves. Resolve a small
-     * number at a time from the shelves they open, so the grid gains real art
-     * without saturating the browse client or delaying the category list.
-     */
-    private fun loadMoodGenreArtwork(sections: List<MoodGenreSection>) {
-        viewModelScope.launch {
-            val limiter = Semaphore(4)
-            coroutineScope {
-                sections.flatMap(MoodGenreSection::items).forEach { item ->
-                    launch {
-                        val artwork = limiter.withPermit {
-                            YtMusicRepository.moodGenreArtwork(item.browseId, item.params).getOrNull()
-                        } ?: return@launch
-                        val current = (_explore.value as? UiState.Success)?.data ?: return@launch
-                        _explore.value = UiState.Success(current.map { section ->
-                            section.copy(items = section.items.map { currentItem ->
-                                if (currentItem.browseId == item.browseId && currentItem.params == item.params) {
-                                    currentItem.copy(thumbnailUrl = artwork)
-                                } else {
-                                    currentItem
-                                }
-                            })
-                        })
-                    }
-                }
-            }
-        }
     }
 
     fun openMoodGenre(item: MoodGenre) {
@@ -2414,7 +2418,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // ranks by what is popular, not by what this account listens to. A
         // term picked here is a whole query, the same one YouTube Music's own
         // app files in history when its suggestion is tapped.
-        runSearch()
+        runSmartSearch(term, refresh = false)
     }
 
     fun removeSearch(id: String) = SearchHistory.remove(id)
@@ -2457,11 +2461,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchSubmitted = true
         _suggestions.value = emptyList()
         _typeaheadResults.value = emptyList()
-        if (_searchSource.value == SearchSource.ADDONS) {
+        if (_searchSource.value == SearchSource.ADDONS &&
+            !com.music.bitchord.data.settings.AppSettings.smartSearchUnified.value
+        ) {
             runAddonSearch(q)
             return
         }
-        runSearch(refresh = true)
+        runSmartSearch(q, refresh = true)
     }
 
     /**
@@ -2585,8 +2591,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             ?.rows
     }
 
-    private fun runSearch(refresh: Boolean = false) {
-        val query = _query.value
+    /**
+     * Fork v11.5 Smart Search entry: with a Gemini key and a phrase-like
+     * query, Gemini translates it to a plain search first; unified mode
+     * also asks library and addons in parallel. Everything degrades to
+     * the plain search on any failure.
+     */
+    private fun runSmartSearch(term: String, refresh: Boolean) {
+        val unified = com.music.bitchord.data.settings.AppSettings.smartSearchUnified.value
+        if (unified) {
+            loadLibrarySongs()
+            runAddonSearch(term)
+        }
+        val key = com.music.bitchord.data.settings.AppSettings.geminiApiKey.value
+        if (key.isBlank() || !com.music.bitchord.data.settings.AppSettings.geminiEnabled.value ||
+            !GeminiSearch.looksLikePhrase(term)) {
+            _effectiveQuery.value = term
+            runSearch(refresh)
+            return
+        }
+        _results.value = UiState.Loading
+        viewModelScope.launch {
+            val translated = GeminiSearch.toSearchQuery(term)
+            // A newer query typed meanwhile wins.
+            if (_query.value.trim() != term.trim()) return@launch
+            _effectiveQuery.value = translated ?: term
+            if (unified && translated != null) runAddonSearch(translated)
+            runSearch(refresh, effective = translated)
+        }
+    }
+
+    private fun runSearch(refresh: Boolean = false, effective: String? = null) {
+        val query = effective ?: _query.value
         if (query.isBlank()) {
             // Nothing in flight can still be waiting to overwrite this: the
             // id it would be checked against has already moved past it.
@@ -2903,6 +2939,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         /** How many Spotify tracks are looked up on YouTube Music at once. */
         private const val SPOTIFY_MATCH_PARALLELISM = 6
 
+/** Fork v9: how long Library/playlists wait behind Home at launch. */
+private const val DEFERRED_LIBRARY_MS = 3_000L
+
         /**
          * How long a keystroke waits before the typeahead is asked about it.
          *
@@ -2975,6 +3014,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     ?: BrowseType.PLAYLIST
             browseId.startsWith(LocalGroups.PREFIX) -> LocalGroups.typeOf(browseId) ?: fallback
             browseId.startsWith(OfflinePlaylists.PREFIX) -> BrowseType.PLAYLIST
+            // A Spotify playlist from the Spotify carousel is a
+            // playlist like any other — Dani: «permite fijar
+            // playlist del carrusel Spotify igual que otras». As
+            // OTHER it got no pin row in its menu at all.
+            browseId.startsWith(SPOTIFY_PAGE_PREFIX) -> BrowseType.PLAYLIST
             browseId.startsWith("UC") -> BrowseType.ARTIST
             browseId.startsWith("MPREb") || browseId.startsWith("VLOLAK") || browseId.startsWith("OLAK") -> BrowseType.ALBUM
             browseId.startsWith("VL") || browseId.startsWith("PL") -> BrowseType.PLAYLIST
@@ -3396,7 +3440,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             Downloads.recordIdOf(browseId) != null ->
                 nonEmpty(downloadedPlaylist(browseId)) { text(R.string.downloaded_playlist_empty) }
             browseId == "local:downloads" ->
-                nonEmpty(Downloads.getDownloadedSongs(context)) { "No downloaded tracks" }
+                nonEmpty(Downloads.getDownloadedSongs(context)) { text(R.string.no_downloaded_tracks) }
             browseId == CACHE_FOLDER_BROWSE_ID -> cachedSongsState()
             browseId == "local:all" -> if (!LocalMediaRepository.hasStoragePermission(context)) {
                 UiState.Error(text(R.string.storage_required_read))

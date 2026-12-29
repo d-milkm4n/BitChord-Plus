@@ -13,6 +13,9 @@
     <!-- Saving a track to Music outlives the screen it was asked from. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Fork v12.3.2: voice search in our own Liquid Glass / Material
+         You window (SpeechRecognizer), asked only when he taps the mic. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Touch feedback. The system's own haptics switch is honoured on top of
          this, so granting it doesn't override a user who turned buzzing off. -->
@@ -73,6 +76,18 @@
     <!-- Android Auto's car-connection provider: whether the phone is in a car. See PlaybackService.inCar. -->
     <queries>
         <provider android:authorities="androidx.car.app.connection" />
+        <!-- Fork v12.5.2: story sharing resolves Instagram before handing
+             it the card; without this, package visibility hides it and the
+             button silently falls back to the chooser. -->
+        <package android:name="com.instagram.android" />
+        <!-- Fork v12.5.3: lock-screen Now Playing / Google app slots. -->
+        <package android:name="com.google.android.apps.search.nowplaying" />
+        <package android:name="com.google.intelligence.sense" />
+        <package android:name="com.google.android.googlequicksearchbox" />
+        <intent>
+            <action android:name="com.instagram.share.ADD_TO_STORY" />
+            <data android:mimeType="image/png" />
+        </intent>
     </queries>
 
     <application
@@ -85,7 +100,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:localeConfig="@xml/locales_config"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.BitChord"
         tools:targetApi="34">
@@ -168,11 +183,24 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:theme="@style/Theme.BitChord">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <!--
+                  Fork v11: no LAUNCHER here. The launcher entry is one
+                  of the two activity-aliases below, whose manifest
+                  defaults already are the BitChord + icon — nothing is
+                  pinned at startup. v9 died because Application.onCreate
+                  rewrote alias states on first launch; this version
+                  only ever changes them when the user picks an icon in
+                  Settings (see AppIcon.kt). MainActivity itself is
+                  never disabled, so deep links and recents always open.
+                -->
                 <!--
                   What makes the system call this a music app. "Play music" from
                   the assistant, Android Auto's media list and the OEM pickers
@@ -308,18 +336,87 @@
                 <data android:mimeType="application/x-flac" />
             </intent-filter>
         </activity>
-
-        <!--
-          The launcher entries live on aliases, not on MainActivity, so the user can
-          swap the home-screen icon by enabling one alias and disabling the others
-          (see AppIcon). Exactly one is enabled at a time; Default is the shipped one.
-        -->
+        <!-- Fork v11 icon selector: manifest defaults are the approved
+             BitChord + logo; the original is one tap away in Settings.
+             LauncherPlus keeps the name v9 used, so any enabled state v9
+             left behind already agrees with the default. -->
         <activity-alias
-            android:name=".LauncherDefault"
+            android:name=".LauncherPlus"
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherOriginal"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_original"
+            android:roundIcon="@mipmap/ic_launcher_original"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+
+        <activity-alias
+            android:name=".LauncherPlusBlack"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_plus_black"
+            android:roundIcon="@mipmap/ic_launcher_plus_black"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherPlusWhite"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_plus_white"
+            android:roundIcon="@mipmap/ic_launcher_plus_white"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherOriginalBlack"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_original_black"
+            android:roundIcon="@mipmap/ic_launcher_original_black"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherOriginalWhite"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_original_white"
+            android:roundIcon="@mipmap/ic_launcher_original_white"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>

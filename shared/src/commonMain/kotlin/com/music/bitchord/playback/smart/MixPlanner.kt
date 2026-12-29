@@ -93,8 +93,14 @@ data class MixPlan(
 }
 
 object MixPlanner {
-    /** Below this a beat-lock is more likely confidently wrong than right: a clean crossfade beats a bad beatmatch. */
-    const val MIN_GRID_CONFIDENCE = 0.2
+    /**
+     * Below this a beat-lock is more likely confidently wrong than right: a
+     * clean crossfade beats a bad beatmatch. Fork v11.5: raised from 0.2 —
+     * the user heard the incoming song lurch to match the previous one on
+     * shaky grids; mapped confidence 0.33 is raw ~0.55, the analyzer's
+     * own "beat-matchable from" line.
+     */
+    const val MIN_GRID_CONFIDENCE = 0.33
 
     /** No blend runs longer than this, nor a quarter of the outgoing song. */
     private const val FADE_CAP_SEC = 20.0
@@ -143,9 +149,19 @@ object MixPlanner {
     /** The incoming song never starts this close to its own mix-out. */
     private const val IN_TAIL_GUARD_SEC = 15.0
 
-    /** The tempo gap a beatmatch may close: the next song slowed at most 10%, sped up at most 25%. */
-    private const val MAX_SLOW_DOWN = 0.1
-    private const val MAX_SPEED_UP = 0.25
+    /**
+     * The tempo gap a beatmatch may close. Fork v11.5: ±8%, the classic
+     * DJ pitch-fader range, instead of slow 10% / speed 25% — a 25%
+     * speed-up is an audible lurch, not a blend (Fork: "se acelera para
+     * adaptarse a la anterior"). Wider gaps get a clean crossfade at
+     * each song's own tempo instead of a stretch.
+     */
+    private const val MAX_SLOW_DOWN = 0.08
+    private const val MAX_SPEED_UP = 0.08
+
+    /** The incoming song is never cued deeper than this, however long its intro. */
+    private const val MAX_CUE_SEC = 40.0
+    private const val MAX_CUE_SHARE = 0.25
 
     /** How far the incoming song may be stretched; [rate] is outgoing BPM over incoming BPM. */
     fun stretchAllowed(rate: Double): Boolean =
@@ -298,9 +314,13 @@ object MixPlanner {
      */
     fun clampMixIn(mixIn: Double, into: TrackAnalysis, blendInputSec: Double, durationSec: Double): Double {
         val safe = max(0.0, mixIn)
-        if (durationSec <= 0) return safe
+        if (durationSec <= 0) return min(safe, MAX_CUE_SEC)
         val outro = into.outroStartTime.takeIf { it > 0 && it <= durationSec } ?: durationSec
-        return min(safe, max(0.0, outro - blendInputSec - IN_TAIL_GUARD_SEC))
+        // Fork v11.5: never cue deep into the incoming song — the user
+        // heard it "adelantarse muchísimo", starting half a song in.
+        // A long intro is entered at the cap, not skipped whole.
+        val cueCap = min(MAX_CUE_SEC, durationSec * MAX_CUE_SHARE)
+        return minOf(safe, cueCap, max(0.0, outro - blendInputSec - IN_TAIL_GUARD_SEC))
     }
 
     fun plan(input: MixPlanInput): MixPlan {

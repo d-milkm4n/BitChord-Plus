@@ -526,7 +526,13 @@ private fun NewPlaylistForm(
                 PlaylistPrivacy.entries.forEach { option ->
                     PrivacyPill(
                         icon = option.icon,
-                        label = option.label,
+                        label = stringResource(
+                            when (option) {
+                                PlaylistPrivacy.PRIVATE -> R.string.privacy_private
+                                PlaylistPrivacy.UNLISTED -> R.string.privacy_unlisted
+                                PlaylistPrivacy.PUBLIC -> R.string.privacy_public
+                            },
+                        ),
                         selected = option == privacy,
                         onClick = { privacy = option },
                     )

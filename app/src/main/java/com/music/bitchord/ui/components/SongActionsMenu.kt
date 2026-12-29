@@ -192,6 +192,14 @@ fun SongActionsMenu(
      * as before — present when the id is there, absent when it never was.
      */
     resolvingLinks: Boolean = false,
+    /**
+     * Fork v9: tapped while [resolvingLinks] is still in flight. The row
+     * answers at once — the host closes the menu and opens the page the
+     * moment the id lands — instead of sitting greyed and dead behind a
+     * spinner. Null keeps the old inert row.
+     */
+    onOpenAlbumPending: (() -> Unit)? = null,
+    onOpenArtistPending: (() -> Unit)? = null,
     /** Queue rows already belong to the queue, so hide its insertion actions. */
     fromQueue: Boolean = false,
 ) {
@@ -224,7 +232,9 @@ fun SongActionsMenu(
             IosMenuQuickActions {
                 if (canRate) {
                     IosMenuQuickAction(
-                        icon = if (liked) SfIcons.StarFill else SfIcons.Star,
+                        icon = if (com.music.bitchord.data.settings.AppSettings.likeHeart.collectAsStateWithLifecycle().value) {
+                            if (liked) SfIcons.HeartFill else SfIcons.Heart
+                        } else if (liked) SfIcons.StarFill else SfIcons.Star,
                         label = stringResource(R.string.like),
                         tint = if (liked) palette.accent else null,
                         onClick = onToggleLike,
@@ -371,7 +381,11 @@ fun SongActionsMenu(
         // Names where each one leads under it, as a menu's "Go to" does.
         when (val id = song.albumId) {
             null -> if (resolvingLinks) {
-                LoadingActionRow(SfIcons.Album, stringResource(R.string.open_album), palette)
+                LoadingActionRow(
+                    SfIcons.Album, stringResource(R.string.open_album), palette,
+                    onClick = onOpenAlbumPending,
+                    description = song.albumName,
+                )
             }
             else -> ActionRow(
                 SfIcons.Album,
@@ -383,7 +397,11 @@ fun SongActionsMenu(
         val creditedArtists = song.openableArtists()
         if (creditedArtists.isEmpty()) {
             if (resolvingLinks) {
-                LoadingActionRow(SfIcons.Artist, stringResource(R.string.open_artist), palette)
+                LoadingActionRow(
+                    SfIcons.Artist, stringResource(R.string.open_artist), palette,
+                    onClick = onOpenArtistPending,
+                    description = song.artist.takeIf { it.isNotBlank() },
+                )
             }
         } else {
             ActionRow(
@@ -957,8 +975,23 @@ internal fun ActionRow(
  * it doesn't read as decided against until it actually is.
  */
 @Composable
-private fun LoadingActionRow(icon: ImageVector, label: String, palette: ArtworkPalette) {
-    IosMenuRow(label = label, icon = icon, onClick = null, enabled = false) {
+private fun LoadingActionRow(
+    icon: ImageVector,
+    label: String,
+    palette: ArtworkPalette,
+    onClick: (() -> Unit)? = null,
+    description: String? = null,
+) {
+    // Fork v9: with an onClick the row is live while it loads — full
+    // strength, spinner trailing — so "Open album" can be tapped the
+    // moment the menu opens.
+    IosMenuRow(
+        label = label,
+        icon = icon,
+        description = description,
+        onClick = onClick,
+        enabled = onClick != null,
+    ) {
         CircularProgressIndicator(
             color = palette.onBackgroundVariant,
             strokeWidth = 2.dp,

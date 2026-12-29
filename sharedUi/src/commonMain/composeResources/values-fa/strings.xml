@@ -129,6 +129,7 @@
     <string name="karaoke_start">هم‌خوانی: کم کردن صدای خواننده</string>
     <string name="karaoke_stop">توقف هم‌خوانی</string>
     <string name="karaoke_preparing">در حال آماده‌سازی صدای خواننده</string>
+    <string name="karaoke_panel_close">بستن پنل کارائوکه</string>
     <string name="karaoke_not_on_output">کارائوکه نمی‌تواند صدا را در این خروجی تغییر دهد</string>
     <string name="karaoke_failed">کارائوکه نتوانست این آهنگ را پردازش کند</string>
     <string name="translating_lyrics_to">در حال ترجمه به %1$s…</string>
@@ -148,6 +149,7 @@
     <string name="card_songs_format">%1$s آهنگ</string>
     <string name="card_views_format">%1$s بازدید</string>
     <string name="clear_search">پاک کردن جست‌وجو</string>
+    <string name="voice_search">جست‌وجوی صوتی</string>
     <string name="downloaded">دانلودشده</string>
     <string name="explore">کاوش</string>
     <string name="library">کتابخانه</string>
@@ -331,4 +333,20 @@
         <item quantity="one">%1$d مورد</item>
         <item quantity="other">%1$d مورد</item>
     </plurals>
+    <!-- v7 translations -->
+    <string name="connect_output_subtitle">BitChord دسکتاپ · همان شبکه</string>
+    <string name="connect_output_playing_there">در حال پخش %1$s آنجا</string>
+    <string name="santa_cap_play">پخش موسیقی کریسمس</string>
+    <string name="search_top_result">نتیجه برتر</string>
+    <string name="search_section_songs">آهنگ‌ها</string>
+    <string name="search_section_more">بیشتر</string>
+    <string name="search_filter_all">همه</string>
+    <string name="search_filter_videos">ویدیوها</string>
+    <string name="lyrics_source_picker">انتخاب منبع متن آهنگ</string>
+    <string name="lock_sleep_timer">تایمر خواب</string>
+    <string name="lock_flashlight">چراغ‌قوه</string>
+    <string name="lock_open_app">باز کردن BitChord</string>
+    <string name="lock_now_playing">Now Playing</string>
+    <string name="lock_open_custom_app">باز کردن برنامه</string>
+    <string name="lock_cast">Cast</string>
 </resources>

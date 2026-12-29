@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import com.music.bitchord.ui.haptics.HapticsSettings
 import com.music.bitchord.ui.components.ShelfRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,6 +78,10 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Storage
 import com.music.bitchord.ui.icons.BitChordIcons
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.music.bitchord.data.model.isSelfBadgingOfficialVideo
 import com.music.bitchord.data.model.CARD_ART_PX
 import com.music.bitchord.data.model.HomeChip
 import com.music.bitchord.data.model.HomeLayout
@@ -123,11 +128,36 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
 
+
+/**
+ * Fork v11: artwork request for a scrolling list. The loader's global
+ * 200ms crossfade made every cover arriving mid-fling blend for twelve
+ * frames at 120Hz — an extra full-card blend per card, exactly while the
+ * scroll can least afford it. In a list the cover either is there or
+ * develops from the placeholder colour in one cut; the fade stays for
+ * the player and detail pages. Sized to the slot so Coil decodes no
+ * larger than the card will draw.
+ */
+@Composable
+private fun rememberListArtwork(url: String?, px: Int): ImageRequest {
+    val context = LocalPlatformContext.current
+    return remember(url, px) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .size(px)
+            .crossfade(false)
+            .build()
+    }
+}
+
 /** How far the Listen now heading and feed sit above the shared top inset. */
 private val HOME_TITLE_LIFT = 28.dp
 
 private const val RECENTS_TITLE = "Recents"
 private const val RECENT_TRACKS_PER_COLUMN = 4
+
+/** Decode cap for a 248dp video card at ~2.9x density. */
+private const val VIDEO_ART_PX = 720
 
 internal fun List<ShelfItem>.playingItemMatcher(song: Song?): (ShelfItem) -> Boolean {
     song ?: return { false }
@@ -184,6 +214,11 @@ fun HomeScreen(
     onMoodClick: ((TopPickMood, String) -> Unit)? = null,
     /** Find Your Mood's Show all: every mood and activity. */
     onMoodsShowAll: () -> Unit = {},
+    /**
+     * Fork v12.3 : tapping any row's title opens its full grid,
+     * like Find Your Mood — no chevron hinting at it.
+     */
+    onShelfShowAll: (HomeShelf) -> Unit = {},
     /** Whether the Top Picks and mood artwork may animate — see [LocalArtworkMotion]. */
     artworkMotion: Boolean = true,
     /** The Replay year story's button beside the wordmark, or null for none. See [ReplayYearButton]. */
@@ -275,7 +310,7 @@ fun HomeScreen(
                 }
             }
             if (onChipSelect != null && chips.isNotEmpty()) {
-                item(key = "home-chips") {
+                item(key = "home-chips", contentType = "chips") {
                     HomeChipRow(chips, selectedChip, onChipSelect)
                 }
             }
@@ -291,7 +326,7 @@ fun HomeScreen(
                 homeLayout.isVisible(HomeLayout.TOP_PICKS)
             ) {
                 when {
-                    !topPicks.isNullOrEmpty() -> item(key = "top-picks") {
+                    !topPicks.isNullOrEmpty() -> item(key = "top-picks", contentType = "top-picks") {
                         TopPicksShelf(
                             picks = topPicks,
                             listenerName = listenerName,
@@ -332,6 +367,7 @@ fun HomeScreen(
                         onTopPickLongPress = onTopPickLongPress,
                         onMoodClick = onMoodClick.takeUnless { chipFeed },
                         onMoodsShowAll = onMoodsShowAll,
+                        onShelfShowAll = onShelfShowAll,
                         moodSeed = moodSeed,
                         onItemClick = onItemClick,
                         onItemLongPress = onItemLongPress,
@@ -389,7 +425,7 @@ private fun HomeChipRow(
         contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
         horizontalArrangement = Arrangement.spacedBy(CHIP_SPACING),
     ) {
-        items(chips) { chip ->
+        itemsIndexed(chips, key = { index, chip -> "$index-${chip.title}" }, contentType = { _, _ -> "chip" }) { _, chip ->
             HomeChipItem(
                 title = chip.title,
                 selected = chip == selected,
@@ -453,6 +489,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeRows(
     onTopPickLongPress: ((TopPick) -> Unit)?,
     onMoodClick: ((TopPickMood, String) -> Unit)?,
     onMoodsShowAll: () -> Unit,
+    onShelfShowAll: (HomeShelf) -> Unit,
     moodSeed: Int,
     onItemClick: (ShelfItem, String) -> Unit,
     onItemLongPress: ((ShelfItem) -> Unit)?,
@@ -488,7 +525,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeRows(
     layout.arrange(natural).withSpeedDialLeading(speedDialKey, layout).forEach { section ->
         when (section.key) {
             HomeLayout.TOP_PICKS -> when {
-                !topPicks.isNullOrEmpty() -> item(key = "top-picks") {
+                !topPicks.isNullOrEmpty() -> item(key = "top-picks", contentType = "top-picks") {
                     TopPicksShelf(
                         picks = topPicks,
                         listenerName = listenerName,
@@ -498,15 +535,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeRows(
                 }
                 topPicks == null && topPicksLoading -> topPicksSkeleton()
             }
-            HomeLayout.FIND_YOUR_MOOD -> item(key = "find-your-mood") {
+            HomeLayout.FIND_YOUR_MOOD -> item(key = "find-your-mood", contentType = "mood") {
                 FindYourMoodShelf(onMoodClick!!, onMoodsShowAll, moodSeed)
             }
             else -> shelfByKey[section.key]?.let { shelf ->
-                item(key = section.key) {
+                item(key = section.key, contentType = "shelf") {
                     val openItem: (ShelfItem) -> Unit = { item -> onItemClick(item, shelf.title) }
                     if (section.key == speedDialKey) {
                         val title = stringResource(Res.string.speed_dial)
                         SpeedDialShelf(
+                            onTitleClick = { onShelfShowAll(shelf) },
                             shelf = shelf,
                             title = title,
                             onItemClick = { item -> onItemClick(item, title) },
@@ -520,6 +558,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeRows(
                         shelf.title.equals(RECENTS_TITLE, ignoreCase = true)
                     ) {
                         RecentShelf(
+                            onTitleClick = { onShelfShowAll(shelf) },
                             shelf = shelf,
                             onItemClick = openItem,
                             onItemLongPress = onItemLongPress,
@@ -528,6 +567,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeRows(
                         )
                     } else {
                         Shelf(
+                            onTitleClick = { onShelfShowAll(shelf) },
                             shelf = shelf,
                             onItemClick = openItem,
                             onItemLongPress = onItemLongPress,
@@ -559,6 +599,7 @@ private fun List<HomeSectionPref>.withSpeedDialLeading(key: String?, layout: Hom
 /** The same four-rows-per-page treatment used by an artist's Top songs. */
 @Composable
 private fun RecentShelf(
+    onTitleClick: () -> Unit = {},
     shelf: HomeShelf,
     onItemClick: (ShelfItem) -> Unit,
     onItemLongPress: ((ShelfItem) -> Unit)?,
@@ -566,15 +607,25 @@ private fun RecentShelf(
     isPlaying: Boolean,
 ) {
     Column(Modifier.padding(bottom = 26.dp)) {
-        RecentSectionHeader(title = localizeShelfTitle(shelf.title), subtitle = localizeShelfSubtitle(shelf.subtitle))
-        val isCurrentItem = shelf.items.playingItemMatcher(currentSong)
+        RecentSectionHeader(title = localizeShelfTitle(shelf.title), subtitle = localizeShelfSubtitle(shelf.subtitle), onTitleClick = onTitleClick)
+        val isCurrentItem = remember(shelf.items, currentSong) {
+            shelf.items.playingItemMatcher(currentSong)
+        }
         BoxWithConstraints {
             val columnWidth = trackColumnWidth(maxWidth)
             ShelfRow(
                 contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(shelf.items.chunked(RECENT_TRACKS_PER_COLUMN)) { column ->
+                itemsIndexed(
+                    shelf.items.chunked(RECENT_TRACKS_PER_COLUMN),
+                    // Index in the key: a shelf can list the same track
+                    // twice, and duplicate lazy keys crash on scroll.
+                    key = { index, column ->
+                        "$index-" + (column.firstOrNull()?.let { it.videoId ?: it.browseId ?: it.title } ?: "empty")
+                    },
+                    contentType = { _, _ -> "recent-column" },
+                ) { _, column ->
                     Column(Modifier.width(columnWidth)) {
                         column.forEach { item ->
                             RecentTrackRow(
@@ -593,7 +644,7 @@ private fun RecentShelf(
 }
 
 @Composable
-private fun RecentSectionHeader(title: String, subtitle: String) {
+private fun RecentSectionHeader(title: String, subtitle: String, onTitleClick: () -> Unit = {}) {
     Column(
         modifier = Modifier
             .padding(horizontal = PAGE_GUTTER, vertical = 10.dp)
@@ -601,6 +652,8 @@ private fun RecentSectionHeader(title: String, subtitle: String) {
     ) {
         Text(
             text = title,
+            // Fork: title opens the full grid, no chevron.
+            modifier = Modifier.clickable(onClick = onTitleClick),
             style = largeSectionTitleStyle(),
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
@@ -635,6 +688,8 @@ private fun RecentTrackRow(
         isCurrent = isCurrent,
         isPlaying = isPlaying,
         isVideo = item.isVideo,
+        isOfficialMusicVideo = item.isOfficialMusicVideo,
+        videoId = item.videoId,
     )
 }
 
@@ -654,6 +709,10 @@ fun CompactTrackRow(
     isPlaying: Boolean = false,
     /** A music video: its thumbnail at 16:9 rather than squared off. */
     isVideo: Boolean = false,
+    /** An official music video: the only video row that badges itself. */
+    isOfficialMusicVideo: Boolean = false,
+    /** The track's id, so the video badge can be resolved like everywhere. */
+    videoId: String? = null,
 ) {
     Row(
         modifier = Modifier
@@ -665,7 +724,7 @@ fun CompactTrackRow(
     ) {
         Box(Modifier.trackArtSize(48.dp, isVideo)) {
             AsyncImage(
-                model = thumbnailUrl.artworkAt(ROW_ART_PX),
+                model = rememberListArtwork(thumbnailUrl.artworkAt(ROW_ART_PX), ROW_ART_PX),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -685,13 +744,28 @@ fun CompactTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val showVideoBadge = com.music.bitchord.ui.components.rememberHasVideo(
+                    videoId = videoId,
+                    isVideo = isVideo,
+                    known = isSelfBadgingOfficialVideo(isOfficialMusicVideo, isVideo, title),
+                    title = title,
+                    artist = subtitle,
+                )
+                if (showVideoBadge && !com.music.bitchord.ui.components.LocalHideVideoBadge.current) {
+                    com.music.bitchord.ui.components.VideoBadge(
+                        MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (onLongPress != null) {
             RowMoreButton(onClick = onLongPress)
@@ -860,6 +934,8 @@ internal fun SectionHeader(
     subtitle: String = "",
     onShowAll: (() -> Unit)? = null,
     large: Boolean = false,
+    /** Fork v12.3 : «elimina esta flechita» — mood header. */
+    showChevron: Boolean = true,
 ) {
     val displayTitle = localizeShelfTitle(title)
     val displaySubtitle = localizeShelfSubtitle(subtitle)
@@ -870,9 +946,9 @@ internal fun SectionHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            val chevron = large && onShowAll != null
+            val chevron = large && onShowAll != null && showChevron
             Row(
-                modifier = if (chevron) Modifier.clickable(onClick = onShowAll!!) else Modifier,
+                modifier = if (large && onShowAll != null) Modifier.clickable(onClick = onShowAll!!) else Modifier,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -1096,6 +1172,7 @@ internal fun localizeCardSubtitle(subtitle: String): String {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun Shelf(
+    onTitleClick: (() -> Unit)? = null,
     shelf: HomeShelf,
     onItemClick: (ShelfItem) -> Unit,
     onItemLongPress: ((ShelfItem) -> Unit)? = null,
@@ -1105,15 +1182,27 @@ internal fun Shelf(
     /** Home's bigger heading; Explore and Mixes keep the smaller one. */
     largeHeader: Boolean = false,
 ) {
+    // A pinned playlist wears its pin wherever its card is drawn,
+    // the Spotify carousel included, as on the Library shelves.
+    val pinnedPlaylists by AppUi.host.pinnedPlaylists.collectAsStateWithLifecycle()
     Column(Modifier.padding(bottom = 26.dp)) {
-        SectionHeader(shelf.title, shelf.subtitle, large = largeHeader)
-        val isCurrentItem = shelf.items.playingItemMatcher(currentSong)
+        SectionHeader(
+            shelf.title, shelf.subtitle,
+            onShowAll = onTitleClick, large = largeHeader, showChevron = false,
+        )
+        val isCurrentItem = remember(shelf.items, currentSong) {
+            shelf.items.playingItemMatcher(currentSong)
+        }
         ShelfRow(
             contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             leadingCard?.let { card -> item(key = "leading") { card() } }
-            items(shelf.items) { item ->
+            itemsIndexed(
+                shelf.items,
+                key = { index, item -> "$index-" + (item.videoId ?: item.browseId ?: item.title) },
+                contentType = { _, _ -> if (shelf.layout == ShelfLayout.VIDEO) "video-card" else "card" },
+            ) { _, item ->
                 if (shelf.layout == ShelfLayout.VIDEO) {
                     VideoShelfCard(
                         item = item,
@@ -1129,6 +1218,7 @@ internal fun Shelf(
                         onLongPress = onItemLongPress?.let { { it(item) } },
                         isCurrent = isCurrentItem(item),
                         isPlaying = isCurrentItem(item) && isPlaying,
+                        isPinned = item.browseId != null && item.browseId in pinnedPlaylists,
                     )
                 }
             }
@@ -1170,7 +1260,7 @@ fun VideoShelfCard(
             AsyncImage(
                 // Video stills are not resizable googleusercontent art; the
                 // largest the row listed is already about card size.
-                model = item.thumbnailUrl,
+                model = rememberListArtwork(item.thumbnailUrl, VIDEO_ART_PX),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -1364,7 +1454,7 @@ internal fun ShelfCard(
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                 ) {
                     AsyncImage(
-                        model = item.thumbnailUrl.artworkAt(CARD_ART_PX),
+                        model = rememberListArtwork(item.thumbnailUrl.artworkAt(CARD_ART_PX), CARD_ART_PX),
                         contentDescription = null,
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -1396,7 +1486,9 @@ internal fun ShelfCard(
                 modifier = Modifier.weight(1f, fill = false),
             )
         }
-        val displaySubtitle = localizeCardSubtitle(item.subtitle)
+        val rawSubtitle = item.subtitle
+        val localized = localizeCardSubtitle(rawSubtitle)
+        val displaySubtitle = remember(rawSubtitle, localized) { localized }
         Text(
             text = displaySubtitle,
             style = MaterialTheme.typography.bodyMedium,

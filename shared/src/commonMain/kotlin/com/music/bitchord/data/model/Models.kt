@@ -57,6 +57,20 @@ data class Song(
     /** A music-video upload rather than the catalogue track. */
     val isVideo: Boolean = false,
     /**
+     * YouTube itself types this upload an official music video
+     * (MUSIC_VIDEO_TYPE_OMV), as opposed to a user upload (UGC) or
+     * a catalogue track (ATV). Fork: the video badge is only for
+     * official videos, so the distinction has to survive parsing.
+     */
+    val isOfficialMusicVideo: Boolean = false,
+    /**
+     * An associated music video exists for this track — Spotify's video
+     * badge. True for a video upload itself, and for a catalogue track
+     * YouTube pairs with a video version; that pairing is only known
+     * after asking, so album rows start false and gain it in place.
+     */
+    val hasVideo: Boolean = isVideo,
+    /**
      * True for a video upload and for its manually selected catalogue match.
      * The latter remains video-origin so playback policies such as AutoMix do
      * not mistake a converted video for a normal music track.
@@ -170,6 +184,7 @@ data class Song(
         albumId: String? = null,
         albumName: String? = null,
         isVideo: Boolean = false,
+        hasVideo: Boolean = isVideo,
         isVideoOrigin: Boolean = isVideo,
         setVideoId: String? = null,
         fromAutoplay: Boolean,
@@ -196,6 +211,7 @@ data class Song(
         albumId = albumId,
         albumName = albumName,
         isVideo = isVideo,
+        hasVideo = hasVideo,
         isVideoOrigin = isVideoOrigin,
         setVideoId = setVideoId,
         queueTier = if (fromAutoplay) QueueTier.AUTOPLAY else QueueTier.CONTEXT,
@@ -229,6 +245,215 @@ data class Song(
  * Video thumbnails carry no hint and are returned unchanged.
  */
 fun Song.artworkAt(px: Int): String? = thumbnailUrl.artworkAt(px)
+
+/**
+ * the user, strict: the video badge is only for a song whose official
+ * video says so in its title — "Official Music Video", "Official
+ * Video" and the same in other spellings and languages. YouTube's
+ * OMV typing alone badged nearly every song, and lyric, audio and
+ * visualiser uploads never badge, however official they are.
+ */
+/**
+ * Never a badge: lyric, audio, visualiser and karaoke uploads,
+ * however official they are (the fork's strict filter).
+ */
+fun isNonVideoUploadTitle(title: String): Boolean {
+    val t = title.lowercase()
+        .replace('á', 'a').replace('à', 'a').replace('â', 'a').replace('ä', 'a')
+        .replace('é', 'e').replace('è', 'e').replace('ê', 'e').replace('ë', 'e')
+        .replace('í', 'i').replace('ì', 'i').replace('î', 'i').replace('ï', 'i')
+        .replace('ó', 'o').replace('ò', 'o').replace('ô', 'o').replace('ö', 'o')
+        .replace('ú', 'u').replace('ù', 'u').replace('û', 'u').replace('ü', 'u')
+        .replace('ñ', 'n').replace('ç', 'c').replace('ß', 's')
+    return Regex(
+        "\\b(lyrics?|lyrical|letra|letras|paroles|testo|songtext|letrero|" +
+            "visualizer|visualiser|visualizador|visualizzatore|karaoke|" +
+            "instrumental|backing track|audio only|solo audio)\\b|" +
+            "official audio|audio oficial|audio officiel|audio ufficiale|" +
+            "offizielles audio|audio video|video de audio|video audio|" +
+            // Packaging in brackets, the way the raw YouTube title
+            // states it: "(Audio)", "(Live)", "(Official Trailer)".
+            // Bracketed only, so a song actually called "Live" or
+            // "Audio" is not vetoed by its own name.
+            "\\([^)]*\\b(audio|live|rehearsal|trailer|teaser)\\b[^)]*\\)|" +
+            "\\b(live at|live from|live performance|rehearsal video|" +
+            "official trailer|official teaser|dance practice|" +
+            "choreography video|behind the scenes|making of|" +
+            "official interview|reaction video|cover version|" +
+            "sped up|slowed|nightcore|8d audio|bass boosted)\\b|" +
+            "歌詞|가사|lyric video|video con letra|video letra",
+    ).containsMatchIn(t)
+}
+
+fun hasOfficialVideoTitle(title: String): Boolean {
+    val t = title.lowercase()
+        .replace('á', 'a').replace('à', 'a').replace('â', 'a').replace('ä', 'a')
+        .replace('é', 'e').replace('è', 'e').replace('ê', 'e').replace('ë', 'e')
+        .replace('í', 'i').replace('ì', 'i').replace('î', 'i').replace('ï', 'i')
+        .replace('ó', 'o').replace('ò', 'o').replace('ô', 'o').replace('ö', 'o')
+        .replace('ú', 'u').replace('ù', 'u').replace('û', 'u').replace('ü', 'u')
+        .replace('ñ', 'n').replace('ç', 'c').replace('ß', 's')
+    if (isNonVideoUploadTitle(t)) return false
+    // CJK / Cyrillic / Arabic official-video phrasings, as written.
+    val scripted = listOf(
+        "公式mv", "公式ミュージックビデオ", "公式ビデオ", "公式pv",
+        "공식 mv", "공식 뮤직비디오", "공식 뮤직 비디오",
+        "官方mv", "官方音乐视频", "官方音樂錄影帶", "官方版mv",
+        "официальный клип", "официальное видео",
+        "الفيديو الرسمي", "الكليب الرسمي",
+        "आधिकारिक वीडियो", "resmi video", "resmi klip",
+    )
+    if (scripted.any { t.contains(it) }) return true
+    val official = Regex(
+        "\\b(official|oficial|officiel|officielle|ufficiale|offiziell\\w*|" +
+            "officieel|officiell|virallinen|oficjaln\\w+|oficialn\\w+|" +
+            "hivatalos|oficialus|oficials|resmi|officieel)\\b",
+    )
+    val video = Regex(
+        "\\b(video|videoclip|video ?clip|clip|mv|m/v|musikvideo|" +
+            "musiikkivideo|teledysk|videoklip|videoklipas|klip|" +
+            "music video|video musical|clip musical|videoclip musical)\\b",
+    )
+    if (official.containsMatchIn(t) && video.containsMatchIn(t)) return true
+    // "Music Video" / "Videoclip" stated outright, official or not,
+    // is the same promise; a bare "video" is not. A standalone "MV"
+    // is the same promise again — it is how K-pop and J-pop titles
+    // state it ("IVE 'REBEL HEART' MV").
+    return Regex(
+        "\\b(music video|video musical|videoclip|musikvideo|" +
+            "musiikkivideo|clip musical|mv|m/v)\\b",
+    ).containsMatchIn(t)
+}
+
+/**
+ * Whether an upload is the official music video, for the badge.
+ *
+ * YouTube's own OMV typing is authoritative: YouTube Music strips
+ * the packaging off video titles («Dangerous Woman», not «Ariana
+ * Grande - Dangerous Woman (Official Video)»), so demanding the
+ * words "official video" in the title rejected exactly the videos
+ * the badge exists for — the strict title filter stays the gate
+ * only for uploads YouTube did not type OMV, and a lyric/audio/
+ * visualiser title never badges however it is typed.
+ */
+fun isOfficialVideoUpload(
+    isOfficialMusicVideo: Boolean,
+    isVideo: Boolean,
+    title: String,
+): Boolean =
+    (isOfficialMusicVideo && !isNonVideoUploadTitle(title)) ||
+        (isVideo && hasOfficialVideoTitle(title))
+
+/**
+ * Whether a row may badge itself on sight, with no lookup: only when
+ * its own title says official (music) video. OMV typing alone does
+ * not — YouTube types official-audio and visualiser uploads OMV too,
+ * and their cleaned titles («Garden Of Eden») say nothing either
+ * way, which is how nearly a whole album badged. A plain-titled OMV
+ * row is asked about instead ([officialVideoVerdict] on its raw
+ * YouTube title), so a real video still badges, a breath later.
+ */
+fun isSelfBadgingOfficialVideo(
+    isOfficialMusicVideo: Boolean,
+    isVideo: Boolean,
+    title: String,
+): Boolean =
+    (isOfficialMusicVideo || isVideo) && hasOfficialVideoTitle(title)
+
+/**
+ * The verdict on one upload from its raw YouTube title and channel —
+ * the packaging YouTube Music strips off («Lady Gaga - Garden Of
+ * Eden (Official Audio)» arrives in the app as just «Garden Of
+ * Eden», typed OMV, indistinguishable from the real video beside
+ * it). The raw title is where the upload states what it is:
+ *
+ * - audio, lyric, visualiser, live, trailer packaging: never a badge;
+ * - official (music) video / videoclip / MV stated: a badge;
+ * - a neutral title on a VEVO channel: a badge (that channel exists
+ *   to publish the videos; its live and rehearsal uploads are
+ *   vetoed above by their own packaging);
+ * - a neutral title on the artist's own or their label's channel,
+ *   typed OMV by YouTube Music: a badge — plenty of real videos
+ *   carry no packaging at all outside VEVO, and the official
+ *   audios typed OMV state «(Official Audio)», vetoed above;
+ * - a neutral title anywhere else, and every "- Topic" art track:
+ *   no badge.
+ *
+ * Identity — that this upload is this song, by this artist — is the
+ * caller's to have established first (YouTube's own pairing, or an
+ * exact title-and-artist search match); this only judges kind.
+ */
+fun officialVideoVerdict(
+    rawTitle: String,
+    author: String,
+    artist: String = "",
+    isOfficialMusicVideo: Boolean = false,
+): Boolean {
+    if (isNonVideoUploadTitle(rawTitle)) return false
+    if (hasOfficialVideoTitle(rawTitle)) return true
+    val channel = compactChannel(author)
+    if (channel.endsWith("topic")) return false
+    if (channel.contains("vevo")) return true
+    // A neutral title («Billie Eilish - bad guy», no packaging at
+    // all) on the artist's own or their label's channel, typed OMV
+    // by YouTube Music: that is how plenty of real videos are
+    // titled outside VEVO, and demanding the words "official
+    // video" lost every one of them. OMV is required here, not
+    // for VEVO above: a neutral upload YouTube itself does not
+    // type a music video is as likely a static-image audio, and
+    // the audio uploads that are typed OMV state «(Official
+    // Audio)» in the raw title, vetoed above.
+    return isOfficialMusicVideo && isOfficialVideoChannel(author, artist)
+}
+
+/** A channel name with case, accents and punctuation taken off. */
+private fun compactChannel(text: String): String = text.lowercase()
+    .replace('á', 'a').replace('à', 'a').replace('â', 'a').replace('ä', 'a')
+    .replace('é', 'e').replace('è', 'e').replace('ê', 'e').replace('ë', 'e')
+    .replace('í', 'i').replace('ì', 'i').replace('î', 'i').replace('ï', 'i')
+    .replace('ó', 'o').replace('ò', 'o').replace('ô', 'o').replace('ö', 'o')
+    .replace('ú', 'u').replace('ù', 'u').replace('û', 'u').replace('ü', 'u')
+    .replace('ñ', 'n').replace('ç', 'c').replace('ß', 's')
+    .filter { it.isLetterOrDigit() }
+
+/**
+ * Whether [author] is a channel that publishes [artist]'s official
+ * videos: VEVO, the artist's own channel, or a record label's.
+ * Identity of the song itself is the caller's to have established;
+ * this only vouches for who uploaded it, so a fan upload titled
+ * «… (Official Music Video)» cannot badge on its title alone.
+ */
+fun isOfficialVideoChannel(author: String, artist: String): Boolean {
+    val channel = compactChannel(author)
+    if (channel.isBlank() || channel.endsWith("topic")) return false
+    if (channel.contains("vevo")) return true
+    val credited = artist.split(',', '&', '/', '×')
+        .flatMap { it.split(Regex("(?i)\\b(feat\\.?|ft\\.?|featuring|x)\\b")) }
+        .map(::compactChannel)
+        .filter { it.length >= 3 }
+    if (credited.any { channel.contains(it) || (channel.length >= 3 && it.contains(channel)) }) {
+        return true
+    }
+    if (channel in OFFICIAL_VIDEO_LABEL_CHANNELS) return true
+    return listOf("records", "recordings", "entertainment", "musicgroup")
+        .any { channel.endsWith(it) && channel.length > it.length + 2 }
+}
+
+private val OFFICIAL_VIDEO_LABEL_CHANNELS = setOf(
+    // K-pop and J-pop labels, whose channels carry the videos.
+    "hybelabels", "bighitmusic", "ador", "sourcemusic", "pledisentertainment",
+    "smtown", "jypentertainment", "ygentertainment", "theblacklabel",
+    "starship", "starshipentertainment", "cubeentertainment",
+    "fncentertainment", "kozentertainment", "rbw", "dspmedia",
+    "woollimentertainment", "wmentertainment", "fantagio", "kqentertainment",
+    "avex", "sonymusicjapan", "universalmusicjapan", "warnermusicjapan",
+    // Western majors and their video arms, as channels name them.
+    "sonymusic", "universalmusicgroup", "warnermusicgroup", "warnermusic",
+    "interscope", "atlanticrecords", "republicrecords", "capitolrecords",
+    "columbiarecords", "epicrecords", "rcarecords", "defjamrecordings",
+    "islandrecords", "polydorrecords", "virginrecords", "emirecords",
+    "aristarecords", "geffenrecords", "hollywoodrecords", "nuclearblastrecords",
+)
 
 /**
  * Whether a row is the track the player is on, for the now-playing highlight.
@@ -486,6 +711,8 @@ data class ShelfItem(
      * picture the player can show. Drawn as a 16:9 card, as the web player does.
      */
     val isVideo: Boolean = false,
+    /** YouTube types this upload an official music video (OMV): the badge. */
+    val isOfficialMusicVideo: Boolean = false,
 )
 
 /**
@@ -562,6 +789,39 @@ fun List<HomeShelf>.withoutVideos(): List<HomeShelf> = mapNotNull { shelf ->
 }
 
 /**
+ * Fork v12.3 : these shelves without podcasts — a podcast shelf
+ * goes whole, podcast items (billed as such in their subtitle) leave
+ * mixed shelves, and a shelf left empty goes too.
+ */
+fun List<HomeShelf>.withoutPodcasts(): List<HomeShelf> = mapNotNull { shelf ->
+    if (shelf.title.mentionsPodcasts()) return@mapNotNull null
+    val items = shelf.items.filterNot { it.subtitle.mentionsPodcasts() }
+    if (items.isEmpty()) null else shelf.copy(items = items)
+}
+
+/**
+ * Whether this server-written label names podcasts, in the listener's
+ * language. Fork v12.3.8: the Spanish chip reads "Pódcasts", and the
+ * accented ó slipped past a plain contains("podcast"), so the chip
+ * stayed on Home with the hide switch on. Accents come off first.
+ */
+fun String.mentionsPodcasts(): Boolean {
+    val plain = lowercase().map { c ->
+        when (c) {
+            'á', 'à', 'ä', 'â', 'ã' -> 'a'
+            'é', 'è', 'ë', 'ê' -> 'e'
+            'í', 'ì', 'ï', 'î' -> 'i'
+            'ó', 'ò', 'ö', 'ô', 'õ' -> 'o'
+            'ú', 'ù', 'ü', 'û' -> 'u'
+            'ñ' -> 'n'
+            'ç' -> 'c'
+            else -> c
+        }
+    }.joinToString("")
+    return plain.contains("podcast")
+}
+
+/**
  * The layout a shelf of [items] gets, as the web player decides it: rows when
  * YouTube itself listed tracks as rows (or the shelf is Listen again, which the
  * web player shows that way), widescreen cards when most of it is videos.
@@ -619,6 +879,15 @@ data class HomeChip(
     val title: String,
     val params: String,
 )
+
+/**
+ * Fork v9: what one customisable lock screen slot does. Persisted by name.
+ * Every entry is usable without unlocking; KARAOKE keeps its stem panel.
+ */
+enum class LockShortcut {
+    NONE, LIKE, SHUFFLE, REPEAT, LYRICS, KARAOKE, FLASHLIGHT, OPEN_APP, SLEEP_TIMER, QUEUE,
+    NOW_PLAYING, CAST, CUSTOM_APP
+}
 
 /** One server-defined group of the buttons shown on Explore. */
 data class MoodGenreSection(

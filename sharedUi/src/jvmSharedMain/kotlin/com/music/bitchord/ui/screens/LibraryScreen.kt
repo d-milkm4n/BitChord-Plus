@@ -226,11 +226,17 @@ fun LibraryScreen(
                                     pinnedPlaylists = pinnedPlaylists,
                                 )
                             } else {
+                                // Pinned first here too: the Spotify
+                                // carousel's playlists pin like the
+                                // Playlists shelf's, so their shelf
+                                // honours the pin the same way.
+                                val pinnedFirst = shelf.pinnedFirst(pinnedPlaylists)
                                 LibraryGridShelf(
-                                    shelf = shelf,
+                                    shelf = pinnedFirst,
                                     onItemClick = onShelfItemClick,
                                     onItemLongPress = onShelfItemLongPress,
-                                    onShowAll = { onShowAll(shelf) },
+                                    onShowAll = { onShowAll(pinnedFirst) },
+                                    pinnedPlaylists = pinnedPlaylists,
                                 )
                             }
                         }

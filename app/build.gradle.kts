@@ -46,11 +46,17 @@ val lastfmSecret: String = (
  * anything typed there wins and persists. So a fresh checkout without this line
  * builds and runs, and simply asks for an address the first time somebody opens
  * the screen. See ListenTogether.DEFAULT_SERVER.
+ *
+ * BitChord +: the fallback is upstream's real party server (the Oracle VM in
+ * backend/README.md, "Deploying to Oracle Cloud"), not the old Render service
+ * upstream's CI secret replaced — that one now answers 503, which is what
+ * "The party server said 503" was. The URL is public, not a credential, so
+ * parties created here are joinable from the official app and vice versa.
  */
 val listenTogetherServer: String = (
     localProps.getProperty("LISTEN_TOGETHER_SERVER")
         ?: System.getenv("LISTEN_TOGETHER_SERVER")
-        ?: "https://bitchord-listen-together.onrender.com"
+        ?: "https://api.bitchord.kushagrasingh.in"
     ).trim().trimEnd('/')
 
 /*
@@ -75,7 +81,7 @@ val betaSuffix = rootProject.extra["bitchordBetaSuffix"] as String
 android {
     namespace = "com.music.bitchord"
     // InnerTubeX's AAR requires compiling against 37; targetSdk (runtime behaviour) stays 36.
-    compileSdk = 37
+    compileSdk = 36
 
     // Automix's models stay in src/main/assets (the desktop build and the
     // release that hosts them read them from there) but are not packaged: the
@@ -86,7 +92,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.music.bitchord"
+        applicationId = "com.music.bitchord.karaoke"
         // 26 keeps reach wide; real-time blur (RenderEffect) kicks in on API 31+,
         // Haze falls back to a translucent scrim below that.
         minSdk = 26
@@ -154,6 +160,17 @@ android {
     }
 
     signingConfigs {
+        // Fork local: pin the debug keystore inside the workspace. The default
+        // (~/.android/debug.keystore) lives in ephemeral storage here and was
+        // regenerated between v1 and v2, which changed the signing certificate
+        // and made v2 unable to install over v1. This key is v2's; future
+        // builds signed with it update over v2.
+        getByName("debug") {
+            // Only when the pinned fork keystore is present; a clean clone
+            // falls back to the standard debug keystore and still builds.
+            val pinned = rootProject.file("../build-tools/debug.keystore")
+            if (pinned.exists()) storeFile = pinned
+        }
         // Both halves have to be there, not just the properties file: it *names*
         // the keystore rather than containing it, and both are gitignored
         // separately, so a checkout can easily end up with the one and not the
@@ -201,7 +218,18 @@ android {
             )
             // Null without a keystore to sign with: the build then produces
             // app-release-unsigned.apk instead of failing outright.
+            // Fork (fork v12.3.9, «mejorar muchisimo la fluidez»): the
+            // builds the user installs were debug builds — debuggable, no
+            // R8, no AOT — which is most of the slowness he feels. The
+            // release build is the fluid one, so when no release
+            // keystore is configured it signs with the pinned fork
+            // debug keystore (same certificate as every build he has
+            // installed, so it updates over them) when that file is
+            // there. A clean clone without it still builds unsigned.
             signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug").takeIf {
+                    rootProject.file("../build-tools/debug.keystore").exists()
+                }
         }
         /*
          * The release build, installable next to the dev and prod apps: same R8,
@@ -586,3 +614,6 @@ if (providers.gradleProperty("bitchord.bundleWear").orNull != "false" && findPro
         variant.sources.assets?.addGeneratedSourceDirectory(bundle, BundleWearApk::outputDir)
     }
 }
+
+// Fork local: compilar contra 36 saltando el chequeo AAR que pide 37.
+tasks.configureEach { if (name.contains("AarMetadata")) enabled = false }

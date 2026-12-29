@@ -179,6 +179,8 @@ fun FrostedTopBar(
      * Root tabs have no back button there for it to collide with.
      */
     accessory: (@Composable () -> Unit)? = null,
+    /** Hides the trailing actions pill while a menu hangs over where it sits. */
+    hideActions: Boolean = false,
     actions: @Composable () -> Unit = {},
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
@@ -333,10 +335,12 @@ fun FrostedTopBar(
                     }
                     Spacer(Modifier.width(ACCESSORY_GAP))
                 }
-                if (useFloatingChrome) {
-                    ArtworkPageActions(hazeState = backButtonHazeState, content = actions)
-                } else {
-                    actions()
+                if (!hideActions) {
+                    if (useFloatingChrome) {
+                        ArtworkPageActions(hazeState = backButtonHazeState, content = actions)
+                    } else {
+                        actions()
+                    }
                 }
             }
         }
@@ -498,7 +502,15 @@ private fun artworkPageSurface(
         .clip(shape)
         .then(
             when {
-                useLiquidGlass -> Modifier.liquidGlass(shape)
+                // Fork: the floating top controls (back circle, search /
+                // filters / profile pill) record their glass at half
+                // resolution like the nav bar since v12.3.20 — at the
+                // standing 0.22 scale the page text sliding under them
+                // pixelated. They are two small surfaces (a 44dp circle
+                // and a short pill), so the sharper recording costs far
+                // less than the full-width bar's; the performance frost
+                // setting still wins inside [liquidGlass].
+                useLiquidGlass -> Modifier.liquidGlass(shape, highQuality = true)
                 reduceDynamicBlur || hazeState == null -> Modifier.background(container)
                 else -> Modifier.optimizedHazeEffect(
                     state = hazeState,

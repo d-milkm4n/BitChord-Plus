@@ -655,6 +655,48 @@ object Innertube {
      * The watch queue that YouTube Music would play after [videoId] — the
      * "RDAMVM" radio mix. Used to keep AutoPlay going past the last track.
      */
+    /**
+     * How many times this exact upload has been played, from the
+     * player response's own `videoDetails` — the count behind Apple
+     * Music's popular-track star on an album page . Null when
+     * YouTube does not say; a missing count stars nothing.
+     */
+    suspend fun viewCount(videoId: String): Long? = runCatching {
+        val response = postMusic("player") {
+            put("videoId", videoId)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+        }
+        response["videoDetails"]?.jsonObject
+            ?.get("viewCount")?.jsonPrimitive?.contentOrNull
+            ?.toLongOrNull()?.takeIf { it >= 0 }
+    }.getOrNull()
+
+    /**
+     * One upload's raw YouTube title and channel name, from the public
+     * oEmbed answer — the packaging YouTube Music strips off its rows
+     * («Lady Gaga - Garden Of Eden (Official Audio)» is just «Garden
+     * Of Eden» in the app, typed OMV like the real video). The video
+     * badge is judged on this, because it is the one place the upload
+     * states what kind of upload it is.
+     *
+     * Anonymous, like [webNext]: no cookie, no account, a few hundred
+     * bytes. Null when YouTube does not answer (private, removed, or
+     * the request itself failed) — the caller treats that as unknown,
+     * never as a no.
+     */
+    suspend fun oEmbed(videoId: String): Pair<String, String>? = runCatching {
+        val response = client.get("$YOUTUBE_ORIGIN/oembed") {
+            parameter("url", "$YOUTUBE_ORIGIN/watch?v=$videoId")
+            parameter("format", "json")
+            header("User-Agent", WEB_USER_AGENT)
+            header("Accept-Language", acceptLanguageHeader)
+        }.body<JsonObject>()
+        val title = response["title"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() } ?: return@runCatching null
+        title to response["author_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    }.getOrNull()
+
     suspend fun next(videoId: String): JsonObject = postMusic("next") {
         put("videoId", videoId)
         put("playlistId", "RDAMVM$videoId")

@@ -104,8 +104,30 @@ fun ThinSlider(
      * are — see [vibrantChrome]. The colours are then the dodge's ink.
      */
     vibrant: Boolean = false,
+    /** Fork v11.2: Material You wavy progress with a thick head dot. */
+    wavy: Boolean = false,
+    /**
+     * Fork v12.3.1 : the wave undulates as it advances, as
+     * Material 3 Expressive draws it — phase travelling along the
+     * played stretch while playing, still when paused.
+     */
+    waveAnimated: Boolean = false,
 ) {
     var dragging by remember { mutableStateOf(false) }
+    // Wave phase, advanced only while playing (and not scrubbing), so
+    // pausing freezes the wave where it is instead of snapping it flat.
+    var wavePhase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(wavy, waveAnimated, dragging) {
+        if (!wavy || !waveAnimated || dragging) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val dtMs = (now - last) / 1_000_000f
+            last = now
+            // One wavelength per 1.4s: a travelling undulation, not a strobe.
+            wavePhase = (wavePhase + dtMs / 1400f * 2f * PI.toFloat()) % (2f * PI.toFloat())
+        }
+    }
     val height by animateDpAsState(
         targetValue = if (dragging) activeHeight else idleHeight,
         animationSpec = spring(
@@ -157,7 +179,10 @@ fun ThinSlider(
         modifier = modifier
             .fillMaxWidth()
             // Generous invisible touch target — the visible bar is only ~7dp.
-            .height(activeHeight + 22.dp)
+            // Wavy (Material 3 Expressive) reserves the full 48dp touch
+            // target so the wave and head dot never crowd the times or
+            // the transport row.
+            .height(if (wavy) 48.dp else activeHeight + 22.dp)
             // One gesture loop for both taps and drags. Two separate detectors
             // — a drag one plus a tap one — meant taps never landed: the drag
             // detector took the pointer and a tap has no drag to report.
@@ -189,11 +214,44 @@ fun ThinSlider(
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(height)
+                // Fixed 24dp stage for the wave: amplitude + stroke +
+                // head dot fit with clear air above and below, and the
+                // layout never shifts while dragging.
+                .height(if (wavy) 24.dp else height)
                 .vibrantChrome(vibrant),
         ) {
             val radius = CornerRadius(size.height / 2f)
-            drawRoundRect(color = inactiveColor, cornerRadius = radius)
+            val cover = if (dragging) 0f else mixPulse?.cover ?: 0f
+            val base = value.coerceIn(0f, 1f)
+            val fraction = base + (1f - base) * cover
+            val filled = size.width * fraction * fillFactor
+            if (wavy) {
+                // Material 3 Expressive wavy progress: the inactive
+                // track does NOT run under the wave. It starts after a
+                // clear gap past the head dot and ends in a stop
+                // indicator — no double line, no overlap.
+                val trackH = 4.dp.toPx()
+                val gapStart = filled + 9.dp.toPx()
+                if (gapStart < size.width) {
+                    drawRoundRect(
+                        color = inactiveColor,
+                        topLeft = androidx.compose.ui.geometry.Offset(
+                            gapStart, (size.height - trackH) / 2f,
+                        ),
+                        size = Size(size.width - gapStart, trackH),
+                        cornerRadius = CornerRadius(trackH / 2f),
+                    )
+                    drawCircle(
+                        color = inactiveColor,
+                        radius = 2.dp.toPx(),
+                        center = androidx.compose.ui.geometry.Offset(
+                            size.width - 2.dp.toPx(), size.height / 2f,
+                        ),
+                    )
+                }
+            } else {
+                drawRoundRect(color = inactiveColor, cornerRadius = radius)
+            }
             // Between the two track colours, and drawn *under* the played fill:
             // once the playhead reaches the window the transition is no longer
             // upcoming, and the ordinary progress colour taking it over is what
@@ -237,26 +295,59 @@ fun ThinSlider(
             // incoming alike, and it is the fill's opacity that carries the mix:
             // brightest on each beat, easing down between them over the unplayed
             // track colour. A drag in progress always shows the finger.
-            val cover = if (dragging) 0f else mixPulse?.cover ?: 0f
-            val base = value.coerceIn(0f, 1f)
-            val fraction = base + (1f - base) * cover
             // Scaled by [fillFactor]: retracted to nothing while the sheen
             // runs (two white signals on one bar would read as progress
             // fighting the wait) and slid back in when the switch lands. The
             // capsule's minimum width rides the same factor, so the nub at
             // zero progress retires with the fill instead of sitting as a
             // dot under the sheen.
-            val filled = size.width * fraction * fillFactor
             if (filled > 0f) {
                 val alpha = if (dragging) activeColor.alpha else mixPulse?.alpha(activeColor.alpha) ?: activeColor.alpha
-                drawRoundRect(
-                    color = activeColor.copy(alpha = alpha),
-                    size = Size(
-                        filled.coerceAtLeast(size.height * fillFactor).coerceAtMost(size.width),
-                        size.height,
-                    ),
-                    cornerRadius = radius,
-                )
+                if (wavy) {
+                    // Material You expressive: the played stretch rides a
+                    // sine wave into a thick head dot; the rest stays flat.
+                    val amp = 3.dp.toPx()
+                    val wavelength = 32.dp.toPx()
+                    val path = androidx.compose.ui.graphics.Path()
+                    var x = 0f
+                    while (x <= filled) {
+                        // Amplitude tapers into the head dot over the
+                        // last wavelength, so the travelling wave always
+                        // lands on the dot's centre — no kink, no overlap.
+                        val taper = ((filled - x) / wavelength).coerceIn(0f, 1f)
+                        val y = size.height / 2f +
+                            amp * taper * kotlin.math.sin(
+                                (x / wavelength) * 2f * PI.toFloat() - wavePhase,
+                            )
+                        if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
+                        x += 4f
+                    }
+                    drawPath(
+                        path = path,
+                        color = activeColor.copy(alpha = alpha),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = 4.dp.toPx(),
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        ),
+                    )
+                    drawCircle(
+                        color = activeColor.copy(alpha = alpha),
+                        radius = 5.dp.toPx(),
+                        center = androidx.compose.ui.geometry.Offset(
+                            filled.coerceAtMost(size.width),
+                            size.height / 2f,
+                        ),
+                    )
+                } else {
+                    drawRoundRect(
+                        color = activeColor.copy(alpha = alpha),
+                        size = Size(
+                            filled.coerceAtLeast(size.height * fillFactor).coerceAtMost(size.width),
+                            size.height,
+                        ),
+                        cornerRadius = radius,
+                    )
+                }
             }
         }
         // Composed only while switching or mixing. The infinite animation therefore costs no

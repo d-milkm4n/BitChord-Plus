@@ -2,6 +2,7 @@ package com.music.bitchord.ui.screens
 
 import com.music.bitchord.ui.components.trackArtSize
 import androidx.compose.ui.layout.ContentScale
+import com.music.bitchord.data.model.isSelfBadgingOfficialVideo
 import com.music.bitchord.data.model.toSong
 import com.music.bitchord.ui.components.SwipeToQueueBox
 import com.music.bitchord.ui.components.contextClick
@@ -74,6 +75,9 @@ import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.artworkAt
 import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.searchMatchQuality
+import com.music.bitchord.data.model.smartTopBrowseResult
+import com.music.bitchord.data.model.smartTopSongResult
 import com.music.bitchord.data.model.playingRowMatcher
 import com.music.bitchord.data.model.UiState
 import com.music.bitchord.data.model.SearchHistoryEntity
@@ -92,6 +96,9 @@ import java.util.Locale
 @Composable
 fun SearchScreen(
     query: String,
+    /** Smart Search: what was actually searched, for ordering. */
+    reorderQuery: String = query,
+    geminiQuery: String? = null,
     onQueryChange: (String) -> Unit,
     filter: SearchFilter,
     currentSong: Song?,
@@ -207,6 +214,15 @@ fun SearchScreen(
             if (!loadingMore && total > 0 && lastVisible >= total - 4) onLoadMore()
         }
     }
+    // Section headings for the unfiltered page, resolved here because the
+    // list body below is not a composable scope.
+    val searchSectionTitles = listOf(
+        stringResource(Res.string.search_section_songs),
+        stringResource(Res.string.artists),
+        stringResource(Res.string.albums),
+        stringResource(Res.string.playlists),
+        stringResource(Res.string.search_section_more),
+    )
     Column(modifier = modifier.fillMaxSize()) {
         // Search field and filter tabs stay fixed at the top, outside the
         // scrolling list, so they're always reachable rather than scrolling
@@ -250,7 +266,19 @@ fun SearchScreen(
             // the app has one look for "pick one of these".
             if (results != null && !suggesting && !searchingLibrary && !searchingAddons) {
                 PillSegmentedControl(
-                    options = SearchFilter.entries.map { it.label },
+                    options = SearchFilter.entries.map { entry ->
+                        stringResource(
+                            when (entry) {
+                                SearchFilter.ALL -> Res.string.search_filter_all
+                                SearchFilter.SONGS -> Res.string.search_section_songs
+                                SearchFilter.VIDEOS -> Res.string.search_filter_videos
+                                SearchFilter.ALBUMS -> Res.string.albums
+                                SearchFilter.ARTISTS -> Res.string.artists
+                                SearchFilter.PLAYLISTS -> Res.string.playlists
+                                SearchFilter.LIBRARY -> Res.string.library
+                            },
+                        )
+                    },
                     selectedIndex = filter.ordinal,
                     onSelect = { onFilterChange(SearchFilter.entries[it]) },
                     modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 6.dp),
@@ -292,8 +320,58 @@ fun SearchScreen(
                         onFill = onQueryChange,
                     )
                     if (showTypeahead) {
+                        // Fork: the featured result live while typing, in
+                        // the suggestions screen — no waiting for Enter.
+                        // Same smart-top logic as the committed search,
+                        // fed by the typeahead pipeline; exact matches
+                        // only, stable keys, and the featured row is
+                        // taken out of the dropdown so nothing repeats
+                        // or flickers.
+                        val liveTopBrowse = smartTopBrowseResult(typeaheadResults, query)
+                        val liveTopSong = if (liveTopBrowse == null) {
+                            smartTopSongResult(typeaheadResults, query)
+                        } else {
+                            null
+                        }
+                        if (liveTopBrowse != null) {
+                            item(key = "typeahead:featured:${liveTopBrowse.item.browseId}") {
+                                Box(
+                                    Modifier
+                                        .animateItem()
+                                        .fillMaxWidth()
+                                        .padding(horizontal = PAGE_GUTTER, vertical = 8.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                ) {
+                                    BrowseRow(
+                                        item = liveTopBrowse.item,
+                                        onClick = { onBrowseClick(liveTopBrowse.item) },
+                                        onLongPress = onBrowseLongPress?.let {
+                                            { it(liveTopBrowse.item) }
+                                        },
+                                    )
+                                }
+                            }
+                        } else if (liveTopSong != null) {
+                            item(key = "typeahead:featured:${liveTopSong.videoId}") {
+                                Box(Modifier.animateItem()) {
+                                    TopResultCard(
+                                        song = liveTopSong,
+                                        onPlay = { onTopResultPlay(liveTopSong) },
+                                        onPlaylist = { onTopResultPlaylist(liveTopSong) },
+                                        onLongPress = { onSongLongPress(liveTopSong) },
+                                    )
+                                }
+                            }
+                        }
                         searchTypeaheadDropdown(
-                            typeaheadResults = typeaheadResults,
+                            typeaheadResults = typeaheadResults.filterNot { result ->
+                                (liveTopBrowse != null && result is SearchResult.Browse &&
+                                    result.item.browseId == liveTopBrowse.item.browseId) ||
+                                    (liveTopSong != null &&
+                                        ((result as? SearchResult.Track)?.song?.videoId == liveTopSong.videoId ||
+                                            (result as? SearchResult.TopTrack)?.song?.videoId == liveTopSong.videoId))
+                            },
                             onSongClick = { song -> onTopResultPlay(song) },
                             onSongLongPress = onTypeaheadLongPress,
                             onSongSwipe = onSongSwipe,
@@ -330,23 +408,73 @@ fun SearchScreen(
                             else -> null
                         } }
                     val isCurrentRow = playingRowMatcher(tracks, currentSong)
-                    val topResult = results.data.filterIsInstance<SearchResult.TopTrack>().firstOrNull()
-                    if (filter == SearchFilter.ALL && topResult != null) {
-                        item(key = "search:top-result:${topResult.song.videoId}") {
-                            SwipeToQueueBox(
-                                onSwipeToQueue = { onSongSwipe(topResult.song) },
-                                modifier = Modifier.fillMaxWidth(),
+                    // Fork Smart Search, all local: the featured card is
+                    // what the query plainly names — an exact artist,
+                    // album or song first, never a playlist that merely
+                    // starts with the query. Searching "The Weeknd" puts
+                    // The Weeknd's profile first; a song-title or
+                    // artist+song match keeps the track card on top.
+                    // Ranking lives in SearchRanking, shared with the
+                    // live suggestions above.
+                    val smartTop = if (filter == SearchFilter.ALL) {
+                        smartTopBrowseResult(results.data, reorderQuery)
+                    } else {
+                        null
+                    }
+                    val topSong = if (filter == SearchFilter.ALL && smartTop == null) {
+                        smartTopSongResult(results.data, reorderQuery)
+                    } else {
+                        null
+                    }
+                    if (!geminiQuery.isNullOrBlank() &&
+                        !geminiQuery.equals(query.trim(), ignoreCase = true)
+                    ) {
+                        item(key = "search:gemini-chip") {
+                            Text(
+                                text = "✦ Gemini · $geminiQuery",
+                                modifier = Modifier
+                                    .padding(horizontal = PAGE_GUTTER, vertical = 6.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (smartTop != null) {
+                        item(key = "search:smart-top:${smartTop.item.browseId}") {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = PAGE_GUTTER, vertical = 8.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                             ) {
-                                TopResultCard(
-                                    song = topResult.song,
-                                    onPlay = { onTopResultPlay(topResult.song) },
-                                    onPlaylist = { onTopResultPlaylist(topResult.song) },
-                                    onLongPress = { onSongLongPress(topResult.song) },
+                                BrowseRow(
+                                    item = smartTop.item,
+                                    onClick = { onBrowseClick(smartTop.item) },
+                                    onLongPress = onBrowseLongPress?.let { { it(smartTop.item) } },
                                 )
                             }
                         }
                     }
-                    searchSections(results.data, filter).forEach { section ->
+                    if (topSong != null) {
+                        item(key = "search:top-result:${topSong.videoId}") {
+                            SwipeToQueueBox(
+                                onSwipeToQueue = { onSongSwipe(topSong) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                TopResultCard(
+                                    song = topSong,
+                                    onPlay = { onTopResultPlay(topSong) },
+                                    onPlaylist = { onTopResultPlaylist(topSong) },
+                                    onLongPress = { onSongLongPress(topSong) },
+                                )
+                            }
+                        }
+                    }
+                    searchSections(results.data, filter, searchSectionTitles, reorderQuery, smartTop).forEach { section ->
                         section.title?.let { title ->
                             item(key = "search-section:$title") {
                                 Text(
@@ -415,16 +543,53 @@ fun SearchScreen(
 
 private data class SearchSection(val title: String?, val rows: List<SearchResult>)
 
-/** The unfiltered page is useful only when its mixed result types are readable at a glance. */
-private fun searchSections(rows: List<SearchResult>, filter: SearchFilter): List<SearchSection> {
+/**
+ * The unfiltered page, smart-ordered (fork v11.5): sections by what
+ * the query most likely means — the featured artist/album puts its
+ * section first, a song match leaves Songs first — rows inside a
+ * section by match strength, duplicates dropped, the promoted top
+ * card not repeated below.
+ */
+private fun searchSections(
+    rows: List<SearchResult>,
+    filter: SearchFilter,
+    titles: List<String>,
+    query: String = "",
+    smartTop: SearchResult.Browse? = null,
+): List<SearchSection> {
     if (filter != SearchFilter.ALL) return listOf(SearchSection(null, rows))
-    return listOf(
-        SearchSection("Songs", rows.filterIsInstance<SearchResult.Track>()),
-        SearchSection("Artists", rows.filterIsInstance<SearchResult.Browse>().filter { it.item.type == BrowseType.ARTIST }),
-        SearchSection("Albums", rows.filterIsInstance<SearchResult.Browse>().filter { it.item.type == BrowseType.ALBUM }),
-        SearchSection("Playlists", rows.filterIsInstance<SearchResult.Browse>().filter { it.item.type == BrowseType.PLAYLIST }),
-        SearchSection("More", rows.filterIsInstance<SearchResult.Browse>().filter { it.item.type == BrowseType.OTHER }),
+    fun relevance(row: SearchResult): Int = when (row) {
+        is SearchResult.Track -> maxOf(
+            searchMatchQuality(query, row.song.title),
+            if (searchMatchQuality(query, row.song.artist) >= 3) 1 else 0,
+        )
+        is SearchResult.Browse -> searchMatchQuality(query, row.item.title)
+        is SearchResult.TopTrack -> 0
+    }
+    fun tidy(sectionRows: List<SearchResult>): List<SearchResult> = sectionRows
+        .filter { it != smartTop }
+        .distinctBy { row ->
+            when (row) {
+                is SearchResult.Track -> "t:${row.song.videoId}"
+                is SearchResult.Browse -> "b:${row.item.browseId}"
+                is SearchResult.TopTrack -> "top:${row.song.videoId}"
+            }
+        }
+        .sortedByDescending { relevance(it) }
+    val sections = listOf(
+        SearchSection(titles[0], tidy(rows.filterIsInstance<SearchResult.Track>())),
+        SearchSection(titles[1], tidy(rows.filterIsInstance<SearchResult.Browse>().filter { it.item.type == BrowseType.ARTIST })),
+        SearchSection(titles[2], tidy(rows.filterIsInstance<SearchResult.Browse>().filter { it.item.type == BrowseType.ALBUM })),
+        SearchSection(titles[3], tidy(rows.filterIsInstance<SearchResult.Browse>().filter { it.item.type == BrowseType.PLAYLIST })),
+        SearchSection(titles[4], tidy(rows.filterIsInstance<SearchResult.Browse>().filter { it.item.type == BrowseType.OTHER })),
     ).filter { it.rows.isNotEmpty() }
+    val lead = when (smartTop?.item?.type) {
+        BrowseType.ARTIST -> titles[1]
+        BrowseType.ALBUM -> titles[2]
+        BrowseType.PLAYLIST -> titles[3]
+        else -> null
+    } ?: return sections
+    return sections.sortedBy { if (it.title == lead) 0 else 1 }
 }
 
 /**
@@ -526,7 +691,7 @@ private fun TopResultCard(
             .contextClick(onLongPress),
     ) {
         Text(
-            text = "Top result",
+            text = stringResource(Res.string.search_top_result),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -789,13 +954,33 @@ private fun TypeaheadSongRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = listOfNotNull(song.artist).joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val showVideoBadge = com.music.bitchord.ui.components.rememberHasVideo(
+                        videoId = song.videoId.takeUnless { song.isPodcast },
+                        isVideo = song.isVideo,
+                        known = isSelfBadgingOfficialVideo(
+                            song.isOfficialMusicVideo, song.isVideo, song.title,
+                        ) ||
+                            (song.hasVideo && !song.isVideo),
+                        title = song.title,
+                        artist = song.artist,
+                    )
+                    if (showVideoBadge &&
+                        !com.music.bitchord.ui.components.LocalHideVideoBadge.current
+                    ) {
+                        com.music.bitchord.ui.components.VideoBadge(
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = listOfNotNull(song.artist).joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

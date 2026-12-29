@@ -446,6 +446,24 @@ internal fun InlineQueue(
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.collect(onScrollingChange)
     }
+    // Fork v7: scrolling near the bottom asks the service to top AutoPlay
+    // back up, so the tail never visibly ends. Once per list size, so holding
+    // the list at the bottom cannot spam requests; a refill grows the list,
+    // which re-arms it for the next scroll to the new bottom.
+    var refillAskedForSize by remember(listState) { mutableIntStateOf(-1) }
+    LaunchedEffect(listState, autoplayEnabled) {
+        if (!autoplayEnabled) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to info.totalItemsCount
+        }.collect { (lastVisible, total) ->
+            if (total > 0 && lastVisible >= total - 8 && refillAskedForSize != total) {
+                refillAskedForSize = total
+                PlayerSettings.requestAutoplayRefill()
+            }
+        }
+    }
     val keepScroll = remember(listState) { keepScrollInList(listState) }
     val controlsOnScroll = rememberPlayerControlsOnScroll(
         enabled = collapsePlayerOnScroll,

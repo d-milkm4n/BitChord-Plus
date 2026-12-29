@@ -612,7 +612,9 @@ internal fun LandscapeCredits(
             if (signedIn || song.usesDeviceLikes(signedIn)) {
                 val liked = likeStatus == LikeStatus.LIKE
                 CircleGlyph(
-                    icon = if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
+                    icon = if (PlayerSettings.likeHeart.collectAsStateWithLifecycle().value) {
+                    if (liked) BitChordIcons.HeartFilled else BitChordIcons.Heart
+                } else if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
                     contentDescription = stringResource(
                         if (liked) Res.string.remove_from_liked else Res.string.like,
                     ),

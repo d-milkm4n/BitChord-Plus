@@ -497,7 +497,7 @@ private fun ReorderableSourceList(
                         )
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = source.label,
+                                text = source.localizedLabel(),
                                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                                 color = MaterialTheme.colorScheme.onSurface
                                     .copy(alpha = if (toggleable) 1f else 0.5f),
@@ -505,7 +505,7 @@ private fun ReorderableSourceList(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = source.detail,
+                                text = source.localizedDetail(),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 15.sp),
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                                 maxLines = 2,
@@ -577,3 +577,30 @@ private class SourceDragAutoScroll {
         if (dir != next) dir = next
     }
 }
+
+@Composable
+private fun LyricsSource.localizedLabel(): String =
+    if (this == LyricsSource.YOUTUBE_TRANSCRIPT) {
+        stringResource(R.string.lyrics_source_youtube_captions)
+    } else {
+        label
+    }
+
+@Composable
+private fun LyricsSource.localizedDetail(): String = stringResource(
+    when (this) {
+        LyricsSource.LRC_RED -> R.string.lyrics_source_lrc_red_detail
+        LyricsSource.BINI_LYRICS -> R.string.lyrics_source_bini_detail
+        LyricsSource.BETTER_LYRICS -> R.string.lyrics_source_better_detail
+        LyricsSource.BETTER_LYRICS_PORTATO -> R.string.lyrics_source_portato_detail
+        LyricsSource.LYRICS_PLUS -> R.string.lyrics_source_plus_detail
+        LyricsSource.SIMP_MUSIC -> R.string.lyrics_source_simp_detail
+        LyricsSource.UNISON -> R.string.lyrics_source_unison_detail
+        LyricsSource.YOUTUBE_TRANSCRIPT -> R.string.lyrics_source_yt_captions_detail
+        LyricsSource.YOUTUBE_MUSIC -> R.string.lyrics_source_yt_music_detail
+        LyricsSource.MEGALOBIZ -> R.string.lyrics_source_megalobiz_detail
+        LyricsSource.KUGOU -> R.string.lyrics_source_kugou_detail
+        LyricsSource.LRCLIB -> R.string.lyrics_source_lrclib_detail
+        LyricsSource.GENIUS -> R.string.lyrics_source_genius_detail
+    },
+)

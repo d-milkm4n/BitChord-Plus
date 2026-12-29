@@ -227,7 +227,14 @@ fun FloatingTabBar(
     SharedTransitionLayout(modifier = modifier) {
         AnimatedContent(
             targetState = scrollConnection.isInline,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            // Fork v11: 180ms, not the default 300. Both bars are composed
+            // for the whole fade — up to six glass surfaces sampling the
+            // page at once — so the overlap is the fold's most expensive
+            // stretch; shortening it is frames back with the same morph.
+            transitionSpec = {
+                fadeIn(androidx.compose.animation.core.tween(180)) togetherWith
+                    fadeOut(androidx.compose.animation.core.tween(180))
+            },
             contentAlignment = Alignment.BottomCenter
         ) { isInline ->
             if (isInline) {
@@ -778,7 +785,9 @@ private fun SharedTransitionScope.ExpandedTabs(
     pill.reduceMotion = reduceAnimation
     // The lens samples the recorded page, and "reduce dynamic blur" stops that
     // recording. There the flat pill carries the whole motion on its own.
-    val glassPill = isGlassSupported() && !reduceDynamicBlur
+    val glassPill = isGlassSupported() && !reduceDynamicBlur &&
+        com.music.bitchord.ui.components.LocalUiStyle.current ==
+        com.music.bitchord.data.settings.UiStyle.LIQUID_GLASS
     val barGlass = rememberLayerBackdrop()
     val tabRow = rememberLayerBackdrop()
 
@@ -1134,7 +1143,7 @@ private fun Modifier.animateEnterExitTab(
         // on a wider and wider sample of empty space. 12 reaches the same nothing
         // over a quarter of the area, and there are six of these running at once
         // in the middle of the fold, over glass that is sampling the screen.
-        val blurRadius = with(LocalDensity.current) { 12.dp.toPx() }
+        val blurRadius = with(LocalDensity.current) { 8.dp.toPx() } // Fork v11: was 12dp
         val animatedBlur by transition.animateFloat(
             transitionSpec = {
                 keyframes {

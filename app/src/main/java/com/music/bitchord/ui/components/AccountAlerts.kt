@@ -312,6 +312,88 @@ fun LastfmLoginAlert(
 }
 
 /**
+ * Fork builds carry no Last.fm API credentials of their own (the official
+ * release embeds TeamBitChord's at build time), and Last.fm will not start
+ * web sign-in without an API key and its shared secret to sign the calls.
+ * So a build without credentials asks for the listener's own free API
+ * account once, in the same alert shape as [ListenBrainzTokenAlert] and
+ * [ResonanceLoginAlert]; the pair is stored encrypted on the phone and
+ * every later sign-in is the base [LastfmLoginAlert], untouched. A build
+ * that does embed credentials never shows this.
+ */
+@OptIn(ExperimentalHazeMaterialsApi::class)
+@Composable
+fun LastfmApiKeyAlert(
+    hazeState: HazeState,
+    apiKeyInput: String,
+    onApiKeyInputChange: (String) -> Unit,
+    secretInput: String,
+    onSecretInputChange: (String) -> Unit,
+    error: String?,
+    onGetApiKey: () -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val canSave = apiKeyInput.isNotBlank() && secretInput.isNotBlank()
+    AlertScaffold(hazeState = hazeState, onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 19.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = stringResource(R.string.lastfm_login),
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = error ?: stringResource(R.string.lastfm_api_key_needed),
+                modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            PillTextField(
+                value = apiKeyInput,
+                onValueChange = onApiKeyInputChange,
+                placeholder = stringResource(R.string.lastfm_api_key_hint),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            )
+            Spacer(Modifier.height(8.dp))
+            PillTextField(
+                value = secretInput,
+                onValueChange = onSecretInputChange,
+                placeholder = stringResource(R.string.lastfm_secret_hint),
+                isPassword = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (canSave) onSave() }),
+            )
+        }
+        AlertRule()
+        AlertAction(
+            label = stringResource(R.string.lastfm_get_api_key),
+            emphasised = false,
+            onClick = onGetApiKey,
+        )
+        AlertRule()
+        AlertAction(
+            label = stringResource(R.string.lastfm_save_and_continue),
+            emphasised = true,
+            onClick = onSave,
+            enabled = canSave,
+        )
+        AlertRule()
+        AlertAction(
+            label = stringResource(R.string.cancel),
+            emphasised = false,
+            onClick = onDismiss,
+        )
+    }
+}
+
+/**
  * Manual token entry, for when the in-app login can't run — a WebView an OEM
  * has broken, or a token lifted from a desktop client.
  *
@@ -1067,4 +1149,77 @@ internal fun AlertScaffold(
             content = content,
         )
     }
+}
+
+/**
+ * Fork: the original UIAlertController shell for settings menus that live
+ * in their own dialog window (no haze to blur there), so every settings
+ * menu — Last.fm, Gemini, lock-shortcut pickers, confirmations — wears
+ * exactly the original iOS alert: frosted card, centred title and message,
+ * hairline rules, full-width stacked blue actions.
+ */
+@Composable
+fun IosAlertDialog(
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.setDimAmount(0f) }
+        AlertScaffold(
+            hazeState = remember { HazeState() },
+            onDismiss = onDismiss,
+            frosted = false,
+            content = content,
+        )
+    }
+}
+
+/** Centred 17sp semibold title + 13sp message, as [ListenBrainzTokenAlert]. */
+@Composable
+fun IosAlertHeader(title: String, message: String? = null) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 19.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        if (message != null) {
+            Text(
+                text = message,
+                modifier = Modifier.padding(top = 4.dp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/** One stacked full-width action under a hairline, iOS style. */
+@Composable
+fun IosAlertButton(
+    label: String,
+    emphasised: Boolean = false,
+    destructive: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    AlertRule()
+    AlertAction(
+        label = label,
+        emphasised = emphasised,
+        destructive = destructive,
+        enabled = enabled,
+        onClick = onClick,
+    )
 }

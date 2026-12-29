@@ -161,6 +161,7 @@ val IosMenuWidth = 256.dp
  * "Reduce dynamic blur" turns the frost off and the slab opaque: an unblurred
  * page seen through it is exactly what the frost was there to prevent.
  */
+@OptIn(dev.chrisbanes.haze.ExperimentalHazeApi::class)
 @Composable
 fun Modifier.iosMenuPanel(
     colors: IosMenuColors = iosMenuColors(),
@@ -174,6 +175,8 @@ fun Modifier.iosMenuPanel(
     castsShadow: Boolean = true,
 ): Modifier {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val glassOpacity by AppSettings.glassOpacity.collectAsStateWithLifecycle()
+    val glassBlurDp by AppSettings.glassBlurDp.collectAsStateWithLifecycle()
     val plain by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
     val blurs = translucent && !reduceDynamicBlur
     val backdropFrost = blurs && backdrop != null && isGlassSupported()
@@ -181,16 +184,23 @@ fun Modifier.iosMenuPanel(
     val fill = fillOverride ?: if (backdropFrost || hazeFrost) {
         // Thinner on a dark panel while its rows are blended, which takes them
         // further into the colour behind; plain rows want the denser slab back.
-        colors.fill.copy(alpha = if (!colors.dark) 0.72f else if (plain) 0.80f else 0.60f)
+        colors.fill.copy(
+            // A little more dark tint than before, for legibility —
+            // glass, but tinted, like the account selector panel.
+            alpha = ((if (!colors.dark) 0.72f else if (plain) 0.85f else 0.72f) *
+                (glassOpacity / 0.4f)).coerceIn(0.12f, 0.95f), // v89: follows the Liquid Glass transparency slider with the nav bar, no floor
+        )
     } else {
         colors.fill
     }
     val shadowed = if (castsShadow) iosMenuShadow() else this
     val surface = if (hazeFrost) {
-        val style = remember(colors, fill) { menuFrost(colors.fill, alpha = fill.alpha) }
-        shadowed.clip(IosMenuShape).optimizedHazeEffect(state = hazeState, style = style)
+        val style = menuFrost(colors.fill, alpha = fill.alpha)
+        shadowed.clip(IosMenuShape).optimizedHazeEffect(state = hazeState, style = style) {
+            inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(MENU_BACKDROP_SCALE)
+        }
     } else if (backdropFrost) {
-        shadowed.menuBackdropFrost(backdrop, IosMenuShape, fill)
+        shadowed.menuBackdropFrost(backdrop, IosMenuShape, fill, blurDp = glassBlurDp * 3f)
     } else {
         shadowed.clip(IosMenuShape).background(fill)
     }
@@ -212,14 +222,19 @@ fun Modifier.iosMenuShadow(shape: Shape = IosMenuShape): Modifier = shadow(
  * [fill] — the panel's own, and the player's drawers' and popups', so the two
  * are one material (see [com.music.bitchord.ui.player.PlayerFrost]).
  */
-fun Modifier.menuBackdropFrost(backdrop: Backdrop, shape: Shape, fill: Color): Modifier = drawBackdrop(
+fun Modifier.menuBackdropFrost(
+    backdrop: Backdrop,
+    shape: Shape,
+    fill: Color,
+    blurDp: Float = 24f,
+): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = { shape },
     effects = {
         // iOS menus carry the page's hue through more strongly than the page
         // has it.
         colorControls(saturation = 1.8f)
-        blur(MENU_BLUR.toPx() * MENU_BACKDROP_SCALE)
+        blur(blurDp.dp.toPx() * MENU_BACKDROP_SCALE)
     },
     highlight = null,
     shadow = null,
@@ -230,7 +245,12 @@ fun Modifier.menuBackdropFrost(backdrop: Backdrop, shape: Shape, fill: Color): M
 )
 
 private val MENU_BLUR = 24.dp
-private const val MENU_BACKDROP_SCALE = 0.25f
+// Fork 1.0.0 (87): Dani — «haz que todos los menus contextuales
+// tengan la misma calidad de transparencia que la barra de
+// navegacion porfa, se ve un poco pixelado lo de abajo». The nav
+// bar's high-quality glass samples at half resolution; menus now
+// do too (was a quarter, which pixelated what showed through).
+private const val MENU_BACKDROP_SCALE = 0.5f
 
 /** The longest a menu waits for its frost's still before growing without it. */
 private const val STILL_WAIT_MS = 150L

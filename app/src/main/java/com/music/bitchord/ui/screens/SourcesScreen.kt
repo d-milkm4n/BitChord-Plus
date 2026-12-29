@@ -130,6 +130,7 @@ fun SourcesScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val failedText = stringResource(R.string.failed)
     val configs by SourceRegistry.configs.collectAsStateWithLifecycle()
     val wifiQuality by AppSettings.audioQualityWifi.collectAsStateWithLifecycle()
     val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
@@ -163,7 +164,7 @@ fun SourcesScreen(
             val source = SourceRegistry.instance(config.id) ?: return@forEach
             health[config.id] = withContext(Dispatchers.IO) {
                 runCatching { source.health() }
-                    .getOrElse { SourceHealth.Unreachable(it.message ?: "Failed") }
+                    .getOrElse { SourceHealth.Unreachable(it.message ?: failedText) }
             }
             // An addon names itself, so the row takes that name rather than a
             // hostname — and rather than a field asking the user to make one up.
@@ -891,7 +892,7 @@ private fun SourceRow(
                 .alpha(if (dimmed) 0.4f else 1f),
         ) {
             Text(
-                text = config.displayName,
+                text = config.localizedDisplayName(),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
@@ -1087,6 +1088,42 @@ private fun SourceRow(
 }
 
 @Composable
+private fun SourceKind.localizedLabel(): String = stringResource(
+    when (this) {
+        SourceKind.ADDON -> R.string.source_kind_addon
+        SourceKind.CUSTOM_MODULE -> R.string.source_kind_custom_module
+        SourceKind.MODULE -> R.string.source_kind_module
+        // Proper names, shown as they are.
+        SourceKind.JIOSAAVN, SourceKind.YOUTUBE -> return label
+    },
+)
+
+/** The chips under a source's name, in the app's language. */
+@Composable
+private fun SourceKind.localizedLabels(): String {
+    val out = mutableListOf<String>()
+    for (chip in labels.take(3)) {
+        out += when (chip) {
+            "Lossless" -> stringResource(R.string.source_chip_lossless)
+            "Hi-Res" -> stringResource(R.string.source_chip_hi_res)
+            "Plugins" -> stringResource(R.string.source_chip_plugins)
+            "High Quality" -> stringResource(R.string.source_chip_high_quality)
+            "Lossy" -> stringResource(R.string.source_chip_lossy)
+            "Full catalogue" -> stringResource(R.string.source_chip_full_catalogue)
+            "Radio" -> stringResource(R.string.source_chip_radio)
+            "FLAC" -> stringResource(R.string.source_chip_flac)
+            else -> chip
+        }
+    }
+    return out.joinToString(" · ")
+}
+
+/** [SourceConfig.displayName], with the kind's own name localised when that is all there is. */
+@Composable
+private fun SourceConfig.localizedDisplayName(): String =
+    if (label.isBlank() && baseUrl.isBlank()) kind.localizedLabel() else displayName
+
+@Composable
 private fun AudioQuality.localizedLabel(): String = stringResource(
     when (this) {
         AudioQuality.LOW -> R.string.low
@@ -1104,12 +1141,12 @@ private fun SourceConfig.statusLine(health: SourceHealth?): String = when {
     // Downloads are a line of their own under this one — see [SourceRow].
     health is SourceHealth.Ok -> listOfNotNull(
         health.detail,
-        kind.labels.take(3).joinToString(" · "),
+        kind.localizedLabels(),
     ).joinToString(" · ")
     health is SourceHealth.Rejected -> health.reason
     health is SourceHealth.Unreachable -> stringResource(R.string.source_unreachable, health.reason)
     kind.needsServer -> stringResource(R.string.checking)
-    else -> kind.labels.take(3).joinToString(" · ")
+    else -> kind.localizedLabels()
 }
 
 /**
@@ -1138,6 +1175,8 @@ internal fun SourceEditorAlert(
     var statusIsGood by remember { mutableStateOf(false) }
 
     val connected = stringResource(R.string.connected)
+    val failedText = stringResource(R.string.failed)
+    val kindLabels = SourceKind.entries.associateWith { it.localizedLabel() }
     val unreadable = stringResource(R.string.source_unrecognised)
     val alreadyAdded = stringResource(R.string.source_already_added)
 
@@ -1191,7 +1230,7 @@ internal fun SourceEditorAlert(
             status = when (health) {
                 is SourceHealth.Ok -> listOfNotNull(
                     connected,
-                    found.kind.label,
+                    kindLabels[found.kind] ?: found.kind.label,
                     health.detail,
                 ).joinToString(" · ")
                 is SourceHealth.Rejected -> health.reason

@@ -2,6 +2,7 @@ package com.music.bitchord.ui.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
@@ -91,6 +92,14 @@ interface PlayerHost {
     /** The playing music video's width over its height. */
     val musicVideoAspect: StateFlow<Float> get() = DefaultVideoAspect
 
+    /**
+     * Fork v12.5.3 : the playing video's colours as a tiny frame,
+     * for the player background reflection. Null when no video picture
+     * is on screen.
+     */
+    val musicVideoAmbient: StateFlow<androidx.compose.ui.graphics.ImageBitmap?>
+        get() = NoVideoAmbient
+
     /** The heights the playing music video offers, and which one is held. */
     val musicVideoQuality: StateFlow<MusicVideoQualityUi> get() = NoVideoQuality
 
@@ -143,7 +152,7 @@ interface PlayerHost {
 
     /** The full signal-chain readout, opened from the output drawer. */
     @Composable
-    fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit)
+    fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit, surface: Modifier? = null)
 
     /** Casting to a network receiver. Absent, and so never drawn, where the platform has none. */
     val castState: StateFlow<CastUi> get() = NoCast
@@ -172,7 +181,10 @@ interface PlayerHost {
 
     /** The device picker the output drawer's Cast row opens, in the pipeline dialog's card. */
     @Composable
-    fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit) = Unit
+    fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit, surface: Modifier? = null) = Unit
+
+    /** Fork v12.5.3 : karaoke's mic-with-cable glyph, host-drawn. */
+    val karaokeIcon: ImageVector? get() = null
 
     /**
      * The ⋯ menu's frost for the player's drawers and popups — see
@@ -199,6 +211,9 @@ interface PlayerHost {
 private val NoCast = MutableStateFlow(CastUi())
 
 private val DefaultVideoAspect = MutableStateFlow(16f / 9f)
+
+private val NoVideoAmbient =
+    MutableStateFlow<androidx.compose.ui.graphics.ImageBitmap?>(null)
 
 private val NoVideoQuality = MutableStateFlow(MusicVideoQualityUi())
 
@@ -307,6 +322,8 @@ interface PlayerSettingsSource {
     val lastPlayerScreen: StateFlow<LastPlayerScreen>
     val playerTheme: StateFlow<PlayerTheme>
     val lyricsBlur: StateFlow<Boolean>
+    /** Fork v7: globe button opens lyrics sources instead of romanizing. */
+    val globeOpensLyricsSources: StateFlow<Boolean> get() = MutableStateFlow(true)
     val lyricsOffsetMs: StateFlow<Int>
     val lyricsSourceOrder: StateFlow<List<LyricsSource>>
     val meteredConnection: StateFlow<Boolean?>
@@ -317,6 +334,21 @@ interface PlayerSettingsSource {
     val prioritizeSpotifyCanvas: StateFlow<Boolean>
     val reduceAnimation: StateFlow<Boolean>
     val reduceDynamicBlur: StateFlow<Boolean>
+    /** Fork v7: glass surface opacity (factory 0.4) and blur dp (factory 8). */
+    val glassOpacity: StateFlow<Float> get() = MutableStateFlow(0.4f)
+
+    /**
+     * Fork v12.5.3 : the lock screen's own tuning, so its
+     * karaoke panel moves with the lock player card — glass opacity
+     * in Liquid Glass; opacity/tint/tone in Material You.
+     */
+    val lockMaterialYou: StateFlow<Boolean> get() = MutableStateFlow(false)
+    val lockGlassOpacity: StateFlow<Float> get() = MutableStateFlow(0.4f)
+    val lockMaterialOpacity: StateFlow<Float> get() = MutableStateFlow(0.78f)
+    val lockMaterialTint: StateFlow<Float> get() = MutableStateFlow(0.22f)
+    val lockMaterialTone: StateFlow<Float> get() = MutableStateFlow(0.66f)
+
+    val glassBlurDp: StateFlow<Float> get() = MutableStateFlow(8f)
     /** Turns [LocalPlayerChrome] off: glyphs and text over the artwork in plain white. */
     val disableBlendEffects: StateFlow<Boolean>
     val showNerdStats: StateFlow<Boolean>
@@ -351,6 +383,11 @@ interface PlayerSettingsSource {
     val translationLanguage: StateFlow<String>
     val versionAlignmentInProgress: StateFlow<Boolean>
 
+    /** Fork v11.2: like buttons wear a heart instead of the star. */
+    val likeHeart: StateFlow<Boolean> get() = MutableStateFlow(false)
+    /** Fork v12.1: Google Cast glyph instead of AirPlay everywhere. */
+    val castIconGoogle: StateFlow<Boolean> get() = MutableStateFlow(false)
+
     /** Karaoke turned on in Settings (beta): the lyrics view offers it only then. */
     val karaokeFeature: StateFlow<Boolean>
     /** Karaoke, for this session only (SPEC.md). */
@@ -366,6 +403,13 @@ interface PlayerSettingsSource {
     fun setLastPlayerScreen(value: LastPlayerScreen)
     fun setLyricsOffsetMs(value: Int)
     fun setKaraokeEnabled(on: Boolean)
+    /** Fork v9: lyrics opened; warm the stem model before the mic is tapped. */
+    fun prewarmKaraoke() {}
+    /** The queue was scrolled near its end; top AutoPlay back up if it can. */
+    fun requestAutoplayRefill() {}
+    /** Bumped on every observed player touch; wakes the Best Part pill. */
+    val bestPartWake: StateFlow<Int> get() = MutableStateFlow(0)
+    fun notePlayerTouch() {}
     fun setKaraokeLevel(stem: KaraokeStem, value: Float)
     /** Whether the mix popup is up, so the host lays out [smartMixPreview] for it. */
     fun setMixViewOpen(open: Boolean)

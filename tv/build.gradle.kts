@@ -45,11 +45,17 @@ val lastfmSecret: String = (
  * anything typed there wins and persists. So a fresh checkout without this line
  * builds and runs, and simply asks for an address the first time somebody opens
  * the screen. See ListenTogether.DEFAULT_SERVER.
+ *
+ * BitChord +: the fallback is upstream's real party server (the Oracle VM in
+ * backend/README.md, "Deploying to Oracle Cloud"), not the old Render service
+ * upstream's CI secret replaced — that one now answers 503, which is what
+ * "The party server said 503" was. The URL is public, not a credential, so
+ * parties created here are joinable from the official app and vice versa.
  */
 val listenTogetherServer: String = (
     localProps.getProperty("LISTEN_TOGETHER_SERVER")
         ?: System.getenv("LISTEN_TOGETHER_SERVER")
-        ?: "https://bitchord-listen-together.onrender.com"
+        ?: "https://api.bitchord.kushagrasingh.in"
     ).trim().trimEnd('/')
 
 /*

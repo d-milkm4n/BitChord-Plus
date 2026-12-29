@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SwipeToDismissBox
@@ -97,6 +99,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.music.bitchord.data.model.isSelfBadgingOfficialVideo
 import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.isMatchPending
@@ -116,6 +119,9 @@ import androidx.compose.foundation.border
  */
 val PAGE_GUTTER = 16.dp
 
+/** How a popular album track is marked beside its number. */
+enum class PopularMarker { DOT, STAR, NONE }
+
 /**
  * The inset the floating chrome sits at: the mini player, the tab bar and the
  * top bar's controls. The same as [PAGE_GUTTER], so the bars' edges line up
@@ -128,11 +134,13 @@ val ROW_DIVIDER_INSET = PAGE_GUTTER + 68.dp
 
 /**
  * A numbered row's track-number column, the number centred in it: room for
- * three digits. It sits between two page gutters — the row's own on the left,
- * a matching gap before the title on the right — so the number has the same
- * space either side of it, counted from the screen edge.
+ * three digits and Apple Music's small grey popular-track star beside it,
+ * so starred and unstarred rows keep their titles aligned. It sits between
+ * two page gutters — the row's own on the left, a matching gap before the
+ * title on the right — so the number has the same space either side of it,
+ * counted from the screen edge.
  */
-val TRACK_NUMBER_WIDTH = 24.dp
+val TRACK_NUMBER_WIDTH = 38.dp
 
 /** Where a divider under a numbered row starts: at its title, past the number. */
 val NUMBERED_ROW_DIVIDER_INSET = PAGE_GUTTER + TRACK_NUMBER_WIDTH + PAGE_GUTTER
@@ -294,6 +302,8 @@ fun SongRow(
      * repeat the same cover — an album's own track listing.
      */
     trackNumber: Int? = null,
+    /** Dot, star or nothing beside the number on a popular track. */
+    popularMarker: PopularMarker = PopularMarker.NONE,
     /**
      * The artist line, and the track number when there is one.
      *
@@ -346,6 +356,7 @@ fun SongRow(
             onMore = onMore ?: onLongPress,
             modifier = if (onSwipeToQueue != null) Modifier.background(rowBackground) else modifier,
             trackNumber = trackNumber,
+            popularMarker = popularMarker,
             subtitleColor = subtitleColor,
             downloadedTint = downloadedTint,
             isCurrent = isCurrent,
@@ -478,6 +489,76 @@ private fun QueueSwipeLabel(playNext: Boolean) {
     }
 }
 
+/**
+ * Fork: Spotify-style video badge — a small outlined video glyph
+ * before the artist, on every song row with an associated video.
+ * Pure drawing off data already in the row; nothing is fetched.
+ */
+/**
+ * Whether this row earns the video badge: known at once for a video
+ * upload or a row already told, otherwise asked of YouTube's own
+ * pairing in the background and gained in place — Fork: «quiero que
+ * salga en todas partes, todas las canciones con video». The host
+ * caches answers, so scrolling a row back asks nothing again.
+ */
+@Composable
+fun rememberHasVideo(
+    videoId: String?,
+    isVideo: Boolean,
+    // Fork v12.3.8: a video upload is not a badge by itself - only an
+    // official music video is, which the caller states through [known].
+    known: Boolean = false,
+    title: String = "",
+    artist: String = "",
+): Boolean {
+    // Nor is a lyric/audio/visualiser upload, however it is typed.
+    // (This rejection was a literal placeholder regex that matched
+    // nothing; it is the shared strict filter now.)
+    if (com.music.bitchord.data.model.isNonVideoUploadTitle(title)) return false
+    if (known) return true
+    if (videoId.isNullOrBlank() || LocalHideVideoBadge.current) return false
+    // Fork: a remembered answer paints in the first frame and asks
+    // nothing; only an unknown track goes to the network, and that
+    // resolution is shared with the page prefetch asking for the
+    // same track at the same time.
+    val cached = remember(videoId) {
+        runCatching { AppUi.host.cachedOfficialVideo(videoId) }.getOrNull()
+    }
+    var has by remember(videoId) { mutableStateOf(cached == true) }
+    LaunchedEffect(videoId, title, artist) {
+        if (cached == null) {
+            has = runCatching { AppUi.host.hasOfficialVideo(videoId, isVideo, title, artist) }
+                .getOrDefault(false)
+            // A false with nothing settled behind it means YouTube
+            // did not answer — throttled, timed out, oEmbed silent
+            // — not that there is no video. Ask again a couple of
+            // times while the row is on screen instead of wearing
+            // that silence until the page is reopened; a settled
+            // no is cached, and stops the retries at once.
+            var retries = 0
+            while (!has && retries < 2 &&
+                runCatching { AppUi.host.cachedOfficialVideo(videoId) }.getOrNull() == null
+            ) {
+                retries++
+                kotlinx.coroutines.delay(4_000L * retries)
+                has = runCatching { AppUi.host.hasOfficialVideo(videoId, isVideo, title, artist) }
+                    .getOrDefault(false)
+            }
+        }
+    }
+    return has
+}
+
+@Composable
+fun VideoBadge(color: Color, modifier: Modifier = Modifier) {
+    Icon(
+        imageVector = Icons.Outlined.SmartDisplay,
+        contentDescription = null,
+        tint = color,
+        modifier = modifier.size(16.dp),
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SongRowContent(
@@ -487,6 +568,7 @@ private fun SongRowContent(
     onMore: (() -> Unit)?,
     modifier: Modifier = Modifier,
     trackNumber: Int? = null,
+    popularMarker: PopularMarker = PopularMarker.NONE,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     downloadedTint: Color? = MaterialTheme.colorScheme.primary,
     isCurrent: Boolean = false,
@@ -531,22 +613,45 @@ private fun SongRowContent(
                 Modifier.width(TRACK_NUMBER_WIDTH).height(52.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (searchPlayingStyle && isCurrent && isPlaying) {
-                    SearchPlayingBars()
-                } else if (isCurrent) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(Res.string.now_playing),
-                        tint = activeTint,
-                        modifier = Modifier.size(22.dp),
-                    )
-                } else {
-                    Text(
-                        text = "$trackNumber",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = subtitleColor,
-                        maxLines = 1,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Apple Music popular dot: small grey dot left of
+                    // the number, slot always reserved so numbers
+                    // stay aligned whether popular or not.
+                    Box(Modifier.size(10.dp), contentAlignment = Alignment.Center) {
+                        when (popularMarker) {
+                            PopularMarker.DOT -> Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(subtitleColor),
+                            )
+                            PopularMarker.STAR -> Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = subtitleColor,
+                                modifier = Modifier.size(10.dp),
+                            )
+                            PopularMarker.NONE -> Unit
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    if (searchPlayingStyle && isCurrent && isPlaying) {
+                        SearchPlayingBars()
+                    } else if (isCurrent) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(Res.string.now_playing),
+                            tint = activeTint,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    } else {
+                        Text(
+                            text = "$trackNumber",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = subtitleColor,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         } else {
@@ -583,6 +688,27 @@ private fun SongRowContent(
             ).joinToString(" · ")
             val quality = if (showSourceQuality) song.sourceQualityBadge() else null
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val showVideoBadge = rememberHasVideo(
+                    videoId = song.videoId.takeUnless { song.isPodcast || song.isMatchPending },
+                    isVideo = song.isVideo,
+                    // Fork v12.3.20: the strict title filter is the
+                    // gate he approved; also demanding YouTube's OMV
+                    // typing zeroed the badge wherever a response
+                    // does not declare it («no marca ninguna
+                    // cancion»). A video row whose title says
+                    // official (music) video badges; lyric/audio
+                    // titles never do (rememberHasVideo).
+                    known = isSelfBadgingOfficialVideo(
+                        song.isOfficialMusicVideo, song.isVideo, song.title,
+                    ) ||
+                        (song.hasVideo && !song.isVideo),
+                    title = song.title,
+                    artist = song.artist,
+                )
+                if (showVideoBadge && !LocalHideVideoBadge.current) {
+                    VideoBadge(subtitleColor)
+                    Spacer(Modifier.width(4.dp))
+                }
                 if (quality != null) {
                     SourceQualityBadge(
                         quality = quality,

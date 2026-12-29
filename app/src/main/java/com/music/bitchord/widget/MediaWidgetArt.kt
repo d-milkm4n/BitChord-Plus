@@ -3,6 +3,7 @@ package com.music.bitchord.widget
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ComposeShader
@@ -94,18 +95,20 @@ internal object MediaWidgetArt {
         bandPx: Int,
         key: String?,
         cornerRadiusPx: Float,
+        frame: Bitmap? = null,
+        frostDp: Float = 8f,
     ): Bitmap {
         peek(key, widthPx, heightPx, bandPx)?.let { return it }
         val cacheKey = key?.let { cacheKey(it, widthPx, heightPx, bandPx) }
 
-        val cover = if (isCoolingOff(key)) null else loadArtwork(context, artworkUrl, maxOf(widthPx, heightPx))
+        val cover = frame ?: if (isCoolingOff(key)) null else loadArtwork(context, artworkUrl, maxOf(widthPx, heightPx))
         // A cover that was asked for and didn't arrive is a failure, not an
         // answer. The composite is still drawn — the caller has a widget to
         // fill either way — but it must not be remembered, or one dropped
         // connection would pin the placeholder to this track for as long as the
         // process lives and no amount of reconnecting would shift it. See the
         // `put` at the end.
-        val failed = cover == null && !artworkUrl.isNullOrBlank()
+        val failed = frame == null && cover == null && !artworkUrl.isNullOrBlank()
         if (failed && key != null) failures[key] = SystemClock.elapsedRealtime()
         val composed = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(composed)
@@ -117,7 +120,7 @@ internal object MediaWidgetArt {
         // first stop is a quarter of the way down and the artwork above it is
         // untouched.
         val blurRegion = (bandPx * BLUR_REGION_SCALE).coerceIn(1, heightPx)
-        canvas.blurBottom(composed, blurRegion, bandPx)
+        canvas.blurBottom(composed, blurRegion, bandPx, frostDp)
         canvas.scrimBottom(bandPx)
 
         val rounded = composed.withRoundedCorners(cornerRadiusPx)
@@ -170,79 +173,463 @@ internal object MediaWidgetArt {
     private fun circleKey(key: String, sizePx: Int) = "circle|$key|$sizePx"
 
     /**
-     * The 4×1 widget's body: the cover filling a [widthPx] × [heightPx] capsule,
-     * blurred until only its colours are left and darkened just enough for white
-     * text — the backdrop the player's lyrics and queue stand on
-     * ([ArtworkMeshBackdrop][com.music.bitchord.ui.player.ArtworkMeshBackdrop]),
-     * cut to the widget's shape.
+     * The 4×1 widget's body: the cover itself filling the capsule, exactly
+     * as the settings sample draws it (WidgetPreviewPill: cover cropped to
+     * fill, a dark scrim, then the style wash MediaWidgetPill lays over).
      *
-     * The blur runs on a working image a few dozen pixels across and is drawn
-     * back up. That is the soft-rectangle trap [blurBottom] warns about only
-     * when the working image still has detail finer than its pixels; blurred
-     * this hard it has none, so sampling it up is invisible. Null key or a
-     * failed cover gives the placeholder gradient, uncached.
+     * Fork v12.3.8: «quiero que el pequeño se vea como la muestra. con el
+     * fondo de la portada» — the old body blurred the cover until only its
+     * colours were left, so on the home screen the capsule was a grey wash
+     * while the sample showed the sleeve. Now the sleeve is recognisable,
+     * and how frosted it is belongs to the glass blur slider: [blurDp] 0 is
+     * the sharp cover of the sample, the factory 8 a real frost, 24 colours
+     * only. [frame] is a Spotify Canvas / Apple animated-artwork frame when
+     * one is wanted, drawn the same way; it is never cached under [key].
+     * Null key or a failed cover gives the placeholder gradient, uncached.
      */
-    suspend fun pill(context: Context, artworkUrl: String?, widthPx: Int, heightPx: Int, key: String?): Bitmap {
-        key?.let { peekPill(it, widthPx, heightPx) }?.let { return it }
-        val cover = if (key == null || isCoolingOff(key)) null else loadArtwork(context, artworkUrl, ROW_ART_PX)
-        val failed = cover == null && !artworkUrl.isNullOrBlank()
+    suspend fun pill(
+        context: Context,
+        artworkUrl: String?,
+        widthPx: Int,
+        heightPx: Int,
+        key: String?,
+        frame: Bitmap? = null,
+        blurDp: Float = 0f,
+    ): Bitmap {
+        if (frame == null) key?.let { peekPill(it, widthPx, heightPx, blurDp) }?.let { return it }
+        val cover = frame ?: if (key == null || isCoolingOff(key)) null
+            else loadArtwork(context, artworkUrl, maxOf(widthPx, heightPx))
+        val failed = frame == null && cover == null && !artworkUrl.isNullOrBlank()
         if (failed && key != null) failures[key] = SystemClock.elapsedRealtime()
 
         val composed = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(composed)
         if (cover == null) {
             canvas.fillPlaceholder()
+        } else if (blurDp <= 0.5f) {
+            canvas.fillCentreCropped(cover)
         } else {
-            val workW = PILL_WORKING_WIDTH_PX
-            val workH = (workW * heightPx / widthPx.coerceAtLeast(1)).coerceAtLeast(4)
-            // Cropped at 4× the working size and halved down, so the reduction
-            // averages the whole cover rather than sampling a sparse grid of it.
-            val crop = Bitmap.createBitmap(workW * 4, workH * 4, Bitmap.Config.ARGB_8888)
-            Canvas(crop).fillCentreCropped(cover)
-            val small = crop.halvedTo(workH.toFloat())
-            if (small !== crop) crop.recycle()
-            val w = small.width
-            val h = small.height
-            val pixels = IntArray(w * h)
-            small.getPixels(pixels, 0, w, 0, 0, w, h)
-            blurInPlace(pixels, IntArray(pixels.size), w, h, (w * PILL_BLUR_FRACTION).roundToInt().coerceAtLeast(1))
-            small.setPixels(pixels, 0, w, 0, 0, w, h)
+            // Frost the sleeve by the slider, for real: crop it into a
+            // working image that shrinks as the slider rises, box-blur that,
+            // and sample it back up filtered. At 8dp the figure is softened
+            // but there; at 24dp only its colours survive.
+            val scale = 1f + blurDp / 3f
+            val workW = (widthPx / scale).roundToInt().coerceAtLeast(48)
+            val workH = (heightPx / scale).roundToInt().coerceAtLeast(12)
+            val work = Bitmap.createBitmap(workW, workH, Bitmap.Config.ARGB_8888)
+            Canvas(work).fillCentreCropped(cover)
+            val pixels = IntArray(workW * workH)
+            work.getPixels(pixels, 0, workW, 0, 0, workW, workH)
+            blurInPlace(
+                pixels, IntArray(pixels.size), workW, workH,
+                (blurDp / 2f).roundToInt().coerceAtLeast(1),
+            )
+            work.setPixels(pixels, 0, workW, 0, 0, workW, workH)
             canvas.drawBitmap(
-                small,
-                Rect(0, 0, w, h),
+                work,
+                Rect(0, 0, workW, workH),
                 Rect(0, 0, widthPx, heightPx),
                 Paint().apply { isFilterBitmap = true },
             )
-            small.recycle()
+            work.recycle()
         }
-        // Heavier than the player's 6–30%: that backdrop carries large type,
-        // this one a 16sp title and thin glyphs, over sleeves that can be white.
+        // The sample's scrim: black at 0.35 over the cover, so the white
+        // title and glyphs read over a pale sleeve. The style wash and the
+        // solidity alpha are MediaWidgetPill's, as in the sample.
         canvas.drawRect(
-            0f,
-            0f,
-            widthPx.toFloat(),
-            heightPx.toFloat(),
-            Paint().apply {
-                shader = LinearGradient(
-                    0f, 0f, 0f, heightPx.toFloat(),
-                    0x40000000, 0x70000000, Shader.TileMode.CLAMP,
-                )
-            },
+            0f, 0f, widthPx.toFloat(), heightPx.toFloat(),
+            Paint().apply { color = 0x59000000 },
         )
-
-        // A little of the wallpaper through it too, so the capsule sits on
-        // the home screen rather than being pasted over it.
-        val rounded = composed.withRoundedCorners(heightPx / 2f, PILL_ALPHA)
+        val rounded = composed.withRoundedCorners(heightPx / 2f)
         composed.recycle()
-        if (!failed && key != null) composites.put(pillKey(key, widthPx, heightPx), rounded)
+        if (!failed && frame == null && key != null) {
+            composites.put(pillKey(key, widthPx, heightPx, blurDp), rounded)
+        }
         return rounded
     }
 
     /** [pill]'s result if it has already been drawn. @see peek */
-    fun peekPill(key: String, widthPx: Int, heightPx: Int): Bitmap? =
-        composites[pillKey(key, widthPx, heightPx)]?.takeIf { !it.isRecycled }
+    fun peekPill(key: String, widthPx: Int, heightPx: Int, blurDp: Float = 0f): Bitmap? =
+        composites[pillKey(key, widthPx, heightPx, blurDp)]?.takeIf { !it.isRecycled }
 
-    private fun pillKey(key: String, widthPx: Int, heightPx: Int) = "pill|$key|$widthPx|$heightPx"
+    private fun pillKey(key: String, widthPx: Int, heightPx: Int, blurDp: Float) =
+        "pill|$key|$widthPx|$heightPx|blur=${blurDp.roundToInt()}"
+
+
+    /**
+     * Fork v12.3.8: a thin white Liquid Glass border on all three widgets
+     * while Liquid Glass is the widget style - one hairline inside the
+     * edge, over the lens rim, never a second box outside it.
+     */
+    fun glassBorder(src: Bitmap, cornerRadiusPx: Float, pxPerDp: Float): Bitmap {
+        val canvas = Canvas(src)
+        val stroke = pxPerDp.coerceAtLeast(1f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = stroke
+            color = Color.argb(150, 255, 255, 255)
+        }
+        val inset = stroke / 2f
+        canvas.drawRoundRect(
+            RectF(inset, inset, src.width - inset, src.height - inset),
+            cornerRadiusPx, cornerRadiusPx, paint,
+        )
+        return src
+    }
+
+    /**
+     * Fork v12.3.17: «cuando quito el fondo del widget pequeño, no
+     * queda el efecto de liquid glass… quiero que la caja tenga los
+     * efectos de refraccion, aberracion y cristal curvado en los
+     * bordes, deformando el fondo de pantalla que haya debajo».
+     *
+     * The honest limit, checked against the platform: a RemoteViews
+     * widget cannot sample or refract the launcher's backdrop at
+     * all — it is a bitmap tree the launcher composites over the
+     * wallpaper, with no backdrop access and no runtime shader.
+     * Baking the wallpaper in is not a way round it either:
+     * WallpaperManager.getDrawable() has required
+     * READ_EXTERNAL_STORAGE up to Android 12, returned the default
+     * wallpaper (or threw) on 13, and throws SecurityException from
+     * Android 14 unless the app holds MANAGE_EXTERNAL_STORAGE
+     * (all-files access — never acceptable for a widget rim). And
+     * even with the bitmap, a provider is told its widget's size,
+     * never its position on the home screen or the launcher's
+     * wallpaper scroll offset, so a baked crop could not line up
+     * with the wallpaper around it; the seam would read worse than
+     * no fill at all.
+     *
+     * So this is the closest faithful glass: the centre stays
+     * transparent and the real wallpaper shows through untouched,
+     * while the curved edge carries everything the eye reads as
+     * Liquid Glass in the rest of the app — a refraction band of
+     * inset rims fading inward (the lens edge), chromatic
+     * aberration split cyan/magenta on opposite sides, a specular
+     * rim lit from above with shade below, a soft top glow and a
+     * faint diagonal sheen. Same light direction and thin white
+     * border as [liquidLens]/[glassBorder]; only the backdrop it
+     * bends is the user's own wallpaper, seen through the capsule
+     * instead of sampled by it.
+     */
+    fun glassRimOnly(src: Bitmap, cornerRadiusPx: Float, pxPerDp: Float): Bitmap {
+        val w = src.width.toFloat()
+        val h = src.height.toFloat()
+        val canvas = Canvas(src)
+        val capsule = android.graphics.Path().apply {
+            addRoundRect(RectF(0f, 0f, w, h), cornerRadiusPx, cornerRadiusPx,
+                android.graphics.Path.Direction.CW)
+        }
+        canvas.save()
+        canvas.clipPath(capsule)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // Soft top glow, shade settling at the bottom: the curved
+        // surface catching light, centre left clear.
+        paint.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(
+                Color.argb(52, 255, 255, 255),
+                Color.argb(0, 255, 255, 255),
+                Color.argb(0, 0, 0, 0),
+                Color.argb(38, 0, 0, 0),
+            ),
+            floatArrayOf(0f, 0.38f, 0.72f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.shader = null
+
+        // Faint diagonal sheen across the glass.
+        paint.color = Color.argb(20, 255, 255, 255)
+        paint.maskFilter = BlurMaskFilter(6f * pxPerDp, BlurMaskFilter.Blur.NORMAL)
+        val sheen = android.graphics.Path().apply {
+            moveTo(w * 0.18f, h)
+            lineTo(w * 0.42f, 0f)
+            lineTo(w * 0.58f, 0f)
+            lineTo(w * 0.34f, h)
+            close()
+        }
+        canvas.drawPath(sheen, paint)
+        paint.maskFilter = null
+
+        // Refraction band: inset rims fading inward, lit from the
+        // top-left and shaded at the bottom-right, like the lens
+        // edge of liquidLens over a backdrop it cannot sample.
+        paint.style = Paint.Style.STROKE
+        for (i in 0..5) {
+            val inset = (1.1f + i * 1.35f) * pxPerDp
+            paint.strokeWidth = 1.7f * pxPerDp
+            val alpha = 104 - i * 15
+            paint.shader = LinearGradient(
+                0f, 0f, w * 0.35f, h,
+                intArrayOf(
+                    Color.argb(alpha, 255, 255, 255),
+                    Color.argb(alpha / 3, 255, 255, 255),
+                    Color.argb(alpha / 2, 0, 0, 0),
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            val r = (cornerRadiusPx - inset).coerceAtLeast(0f)
+            canvas.drawRoundRect(RectF(inset, inset, w - inset, h - inset), r, r, paint)
+        }
+        paint.shader = null
+
+        // Chromatic aberration: the same rim split cyan to one side
+        // and magenta to the other, strongest where the capsule
+        // curves — the dispersion fringe of the in-app shader.
+        val fringeInset = 2.1f * pxPerDp
+        val fringeR = (cornerRadiusPx - fringeInset).coerceAtLeast(0f)
+        paint.strokeWidth = 1.15f * pxPerDp
+        paint.color = Color.argb(100, 64, 224, 255)
+        canvas.save()
+        canvas.translate(-1.05f * pxPerDp, 0f)
+        canvas.drawRoundRect(
+            RectF(fringeInset, fringeInset, w - fringeInset, h - fringeInset),
+            fringeR, fringeR, paint,
+        )
+        canvas.restore()
+        paint.color = Color.argb(100, 255, 64, 160)
+        canvas.save()
+        canvas.translate(1.05f * pxPerDp, 0f)
+        canvas.drawRoundRect(
+            RectF(fringeInset, fringeInset, w - fringeInset, h - fringeInset),
+            fringeR, fringeR, paint,
+        )
+        canvas.restore()
+
+        // Specular rim: bright along the top curve, shaded below.
+        val rimInset = 1.6f * pxPerDp
+        val rimR = (cornerRadiusPx - rimInset).coerceAtLeast(0f)
+        paint.strokeWidth = 2f * pxPerDp
+        paint.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(
+                Color.argb(205, 255, 255, 255),
+                Color.argb(28, 255, 255, 255),
+                Color.argb(20, 0, 0, 0),
+                Color.argb(96, 0, 0, 0),
+            ),
+            floatArrayOf(0f, 0.34f, 0.7f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        canvas.drawRoundRect(
+            RectF(rimInset, rimInset, w - rimInset, h - rimInset), rimR, rimR, paint,
+        )
+        paint.shader = null
+        canvas.restore()
+        return src
+    }
+
+    private val LENS_TAPS = floatArrayOf(1f, 2f / 3f, 1f / 3f, 0f, -1f / 3f, -2f / 3f, -1f)
+
+    /**
+     * Liquid Glass lens, baked: the same refraction the nav bar and the lock
+     * player run live (Kyant0/backdrop's RoundedRectRefractionWithDispersion
+     * shader, vendored in ui/components/backdrop), evaluated on the CPU over
+     * this bitmap's own pixels — RemoteViews has no backdrop to sample and
+     * no runtime shader, so the widget's cover/Canvas background is the
+     * backdrop, exactly as the lock player's sleeve is.
+     *
+     * Same maths as lockLiquidGlass. Fork v12.3.11: the v12.3.9 tuning
+     * (8dp band, dispersion at an eighth) killed the effect he liked in
+     * v12.3.8 — «has eliminado los efectos de reflexion, aberracion y
+     * el efecto cristal curvado» — he only wanted the aberration a
+     * little better, not gone. So back to near the v12.3.8 glass he
+     * approved: refraction height 20dp and amount 20dp (the curved
+     * lens), depth effect, chromatic dispersion at just over half the
+     * shader's strength (the one improvement: fringe present, strongest
+     * at the corners, without the wide blue reborde), vibrancy
+     * saturation rising to 1.35 at the rim, mirror sampling and the
+     * normalised tap weights kept — those two were what stopped the
+     * edge pixels amplifying into a solid blue line — and the
+     * Highlight.Default rim (0.5dp stroke clipped inside, white 0.5, Plus
+     * blend, intensity |dot(edge gradient, 45-degree light)|). Nothing is
+     * painted on: every edge pixel is the background itself, displaced and
+     * dispersed the way the shader displaces it. Liquid Glass only — the
+     * callers gate it, Material You never gets here.
+     *
+     * [shapeInsetPx] insets the glass shape inside the bitmap, for a button
+     * disc whose refraction must sample the artwork beyond its own edge;
+     * pixels outside the shape come back transparent then.
+     */
+    fun liquidLens(
+        src: Bitmap,
+        cornerRadiusPx: Float,
+        pxPerDp: Float,
+        shapeInsetPx: Float = 0f,
+    ): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val out = pixels.copyOf()
+        val shapeW = w - 2f * shapeInsetPx
+        val shapeH = h - 2f * shapeInsetPx
+        val halfW = shapeW / 2f
+        val halfH = shapeH / 2f
+        val radius = cornerRadiusPx.coerceIn(0f, minOf(halfW, halfH))
+        val refractionHeight = 20f * pxPerDp
+        val refractionAmount = -20f * pxPerDp
+        val rimPx = kotlin.math.ceil(0.5f * pxPerDp).coerceAtLeast(1f)
+        val gradRadius = minOf(radius * 1.5f, minOf(halfW, halfH))
+        val lightX = 0.70710678f
+        val lightY = 0.70710678f
+
+        fun sample(x: Float, y: Float): Int {
+            // Mirror at the edges, never clamp: clamping stretches the
+            // cover's edge pixels into the solid lavender bands the user
+            // saw down both sides; reflecting folds the artwork back
+            // on itself, which is what a real lens edge does.
+            fun mirror(v: Float, max: Float): Float {
+                if (max <= 0f) return 0f
+                var m = v % (2f * max)
+                if (m < 0f) m += 2f * max
+                return if (m > max) 2f * max - m else m
+            }
+            val cx = mirror(x, (w - 1).toFloat())
+            val cy = mirror(y, (h - 1).toFloat())
+            val x0 = cx.toInt()
+            val y0 = cy.toInt()
+            val x1 = minOf(x0 + 1, w - 1)
+            val y1 = minOf(y0 + 1, h - 1)
+            val fx = cx - x0
+            val fy = cy - y0
+            val p00 = pixels[y0 * w + x0]
+            val p10 = pixels[y0 * w + x1]
+            val p01 = pixels[y1 * w + x0]
+            val p11 = pixels[y1 * w + x1]
+            var result = 0
+            for (shift in 24 downTo 0 step 8) {
+                val top = ((p00 shr shift) and 0xFF) * (1f - fx) + ((p10 shr shift) and 0xFF) * fx
+                val bottom = ((p01 shr shift) and 0xFF) * (1f - fx) + ((p11 shr shift) and 0xFF) * fx
+                result = result or ((top * (1f - fy) + bottom * fy).roundToInt() shl shift)
+            }
+            return result
+        }
+
+        fun process(x: Int, y: Int) {
+            val cy = y + 0.5f - h / 2f
+            run {
+                val cx = x + 0.5f - w / 2f
+                // sdRoundedRect, as the shader.
+                val cornerX = kotlin.math.abs(cx) - (halfW - radius)
+                val cornerY = kotlin.math.abs(cy) - (halfH - radius)
+                val outsideX = maxOf(cornerX, 0f)
+                val outsideY = maxOf(cornerY, 0f)
+                val sd = kotlin.math.hypot(outsideX, outsideY) - radius +
+                    minOf(maxOf(cornerX, cornerY), 0f)
+                val index = y * w + x
+                if (sd > 0f) {
+                    if (shapeInsetPx > 0f) out[index] = 0
+                    return
+                }
+                val depth = -sd
+                if (depth >= refractionHeight && depth > rimPx) return
+                // gradSdRoundedRect with gradRadius, as the shader.
+                val gCornerX = kotlin.math.abs(cx) - (halfW - gradRadius)
+                val gCornerY = kotlin.math.abs(cy) - (halfH - gradRadius)
+                var gradX: Float
+                var gradY: Float
+                if (gCornerX >= 0f || gCornerY >= 0f) {
+                    val mx = maxOf(gCornerX, 0f)
+                    val my = maxOf(gCornerY, 0f)
+                    val len = kotlin.math.hypot(mx, my)
+                    if (len < 0.0001f) return
+                    gradX = kotlin.math.sign(cx) * mx / len
+                    gradY = kotlin.math.sign(cy) * my / len
+                } else {
+                    val stepX = if (gCornerX >= gCornerY) 1f else 0f
+                    gradX = kotlin.math.sign(cx) * stepX
+                    gradY = kotlin.math.sign(cy) * (1f - stepX)
+                }
+                val rimGradX = gradX
+                val rimGradY = gradY
+                var r: Float
+                var g: Float
+                var b: Float
+                val a: Int
+                if (depth < refractionHeight) {
+                    // Depth effect: bend the gradient toward the centre ray.
+                    val centreLen = kotlin.math.hypot(cx, cy).coerceAtLeast(0.0001f)
+                    gradX += cx / centreLen
+                    gradY += cy / centreLen
+                    val gradLen = kotlin.math.hypot(gradX, gradY).coerceAtLeast(0.0001f)
+                    gradX /= gradLen
+                    gradY /= gradLen
+                    val t = 1f - depth / refractionHeight
+                    val d = (1f - kotlin.math.sqrt((1f - t * t).coerceAtLeast(0f))) *
+                        refractionAmount
+                    val refractedX = x + 0.5f + d * gradX
+                    val refractedY = y + 0.5f + d * gradY
+                    val dispersion = 0.55f * (cx * cy) / (halfW * halfH)
+                    val dispersedX = d * gradX * dispersion
+                    val dispersedY = d * gradY * dispersion
+                    // The shader's seven dispersion taps and weights.
+                    r = 0f; g = 0f; b = 0f
+                    for ((i, tap) in LENS_TAPS.withIndex()) {
+                        val c = sample(refractedX + dispersedX * tap, refractedY + dispersedY * tap)
+                        val cr = ((c shr 16) and 0xFF).toFloat()
+                        val cg = ((c shr 8) and 0xFF).toFloat()
+                        val cb = (c and 0xFF).toFloat()
+                        when (i) {
+                            0 -> r += cr / 3.5f
+                            1 -> { r += cr / 3.5f; g += cg / 7f }
+                            2 -> { r += cr / 3.5f; g += cg / 3.5f; b += cb / 7f }
+                            3 -> g += cg / 3.5f
+                            4 -> { g += cg / 3.5f; b += cb / 3.5f }
+                            5 -> b += cb / 3.5f
+                            else -> { r += cr / 7f; b += cb / 3.5f }
+                        }
+                    }
+                    a = (pixels[index] ushr 24) and 0xFF
+                    // Vibrancy, rising to 1.35 saturation at the rim and
+                    // easing to the artwork's own inside — near the
+                    // backdrop's 1.5 the user liked in v12.3.8, a step under
+                    // it so the fringe does not saturate into a line.
+                    val saturation = 1f + 0.35f * t
+                    val luma = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                    r = luma + (r - luma) * saturation
+                    g = luma + (g - luma) * saturation
+                    b = luma + (b - luma) * saturation
+                } else {
+                    val c = pixels[index]
+                    a = (c ushr 24) and 0xFF
+                    r = ((c shr 16) and 0xFF).toFloat()
+                    g = ((c shr 8) and 0xFF).toFloat()
+                    b = (c and 0xFF).toFloat()
+                }
+                if (depth <= rimPx) {
+                    val intensity = kotlin.math.abs(rimGradX * lightX + rimGradY * lightY)
+                    val add = 255f * 0.65f * intensity * (1f - depth / (rimPx + 1f))
+                    r += add; g += add; b += add
+                }
+                out[index] = (a shl 24) or
+                    (r.roundToInt().coerceIn(0, 255) shl 16) or
+                    (g.roundToInt().coerceIn(0, 255) shl 8) or
+                    b.roundToInt().coerceIn(0, 255)
+            }
+                }
+        // Only the refraction band around the shape can change; the
+        // interior is the artwork untouched. Walking the whole bitmap
+        // every Canvas tick was the widget's frame budget.
+        val band = kotlin.math.ceil(refractionHeight + rimPx).toInt()
+        val shapeLeft = shapeInsetPx.toInt()
+        val shapeTop = shapeInsetPx.toInt()
+        val shapeRight = w - shapeInsetPx.toInt()
+        val shapeBottom = h - shapeInsetPx.toInt()
+        for (y in 0 until h) {
+            if (y < shapeTop + band || y >= shapeBottom - band) {
+                for (x in 0 until w) process(x, y)
+            } else {
+                for (x in 0 until minOf(w, shapeLeft + band)) process(x, y)
+                for (x in maxOf(0, shapeRight - band) until w) process(x, y)
+            }
+        }
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        result.setPixels(out, 0, w, 0, 0, w, h)
+        return result
+    }
 
     /** Drops every remembered composite — the last widget has just been removed. */
     fun clear() {
@@ -291,17 +678,27 @@ internal object MediaWidgetArt {
         // first because on a phone it is an upscale, and one worth avoiding
         // whenever the better copy can actually be had.
         val fallbackPx = NOTIFICATION_ART_PX.takeIf { it != px }
+        // Fork v12.3.13: last resort is the artwork URL exactly as
+        // published, untransformed — a sized variant that 404s must
+        // not leave the dark placeholder up while the pill, asking
+        // for a smaller rung, shows the cover fine.
         return load(context, url, px) ?: fallbackPx?.let { load(context, url, it) }
+            ?: load(context, url, NOTIFICATION_ART_PX, transform = false)
     }
 
-    private suspend fun load(context: Context, url: String, px: Int): Bitmap? {
+    private suspend fun load(
+        context: Context,
+        url: String,
+        px: Int,
+        transform: Boolean = true,
+    ): Bitmap? {
         val request = ImageRequest.Builder(context)
             // Through the app's own size ladder, so this shares a disk-cache
             // entry with the rows, cards, headers and player already drawing the
             // same cover instead of pulling a widget-sized copy of its own over
             // the wire. Local artwork (content://…/albumart/…) carries no size
             // hint and passes through untouched.
-            .data(url.artworkAt(px) ?: url)
+            .data(if (transform) url.artworkAt(px) ?: url else url)
             .size(px)
             .apply {
                 if (px == PLAYER_ART_PX) {
@@ -399,7 +796,7 @@ internal object MediaWidgetArt {
      * weaken on exactly the small widget where the region had to be clamped and
      * the blur matters most.
      */
-    private fun Canvas.blurBottom(source: Bitmap, regionPx: Int, bandPx: Int) {
+    private fun Canvas.blurBottom(source: Bitmap, regionPx: Int, bandPx: Int, frostDp: Float = 8f) {
         val top = source.height - regionPx
         val region = runCatching {
             Bitmap.createBitmap(source, 0, top, source.width, regionPx)
@@ -449,7 +846,7 @@ internal object MediaWidgetArt {
             // Blurs compose, and their sigmas add in quadrature, so reaching the
             // next strength costs only the difference — which is why four levels
             // are barely dearer than the strongest one alone.
-            val target = BLUR_SIGMAS[index] * bandPx * toWorking
+            val target = BLUR_SIGMAS[index] * (0.35f + frostDp / 12f) * bandPx * toWorking
             val radius = boxRadiusFor(sqrt((target * target - applied * applied).coerceAtLeast(0f)))
             if (radius >= 1) {
                 blurInPlace(pixels, scratch, w, h, radius)
@@ -700,19 +1097,6 @@ internal object MediaWidgetArt {
 
     /** How far below its stop a level takes to arrive in full. */
     private const val STOP_FEATHER = 0.26f
-
-    /** [pill]'s opacity: mostly the blurred cover, with some wallpaper through it. */
-    private const val PILL_ALPHA = 210
-
-    /** Width of the working image [pill] blurs on. Height follows the capsule. */
-    private const val PILL_WORKING_WIDTH_PX = 64
-
-    /**
-     * [pill]'s box radius as a fraction of the working width. At a tenth, three
-     * passes spread each colour across about a third of the capsule — the sleeve
-     * reads as its colours, not as a picture, like the player's backdrop.
-     */
-    private const val PILL_BLUR_FRACTION = 0.1f
 
     /** How far above the band the scrim starts, in bands. */
     private const val SCRIM_SCALE = 1.2f

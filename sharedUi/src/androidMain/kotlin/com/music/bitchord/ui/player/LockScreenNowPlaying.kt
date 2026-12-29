@@ -13,8 +13,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FlashlightOff
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,7 +47,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -43,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.LockShortcut
 import com.music.bitchord.playback.PlaybackPosition
 import com.music.bitchord.sharedui.resources.close_lyrics
 import com.music.bitchord.sharedui.resources.open_lyrics
@@ -52,6 +68,14 @@ import com.music.bitchord.sharedui.resources.ic_player_pause
 import com.music.bitchord.sharedui.resources.ic_player_play
 import com.music.bitchord.sharedui.resources.ic_player_previous
 import com.music.bitchord.sharedui.resources.like
+import com.music.bitchord.sharedui.resources.queue
+import com.music.bitchord.sharedui.resources.queue_repeat
+import com.music.bitchord.sharedui.resources.queue_shuffle
+import com.music.bitchord.sharedui.resources.lock_flashlight
+import com.music.bitchord.sharedui.resources.lock_now_playing
+import com.music.bitchord.sharedui.resources.lock_open_custom_app
+import com.music.bitchord.sharedui.resources.lock_open_app
+import com.music.bitchord.sharedui.resources.lock_sleep_timer
 import com.music.bitchord.sharedui.resources.pause
 import com.music.bitchord.sharedui.resources.play
 import com.music.bitchord.sharedui.resources.remove_from_liked
@@ -95,17 +119,45 @@ fun LockScreenNowPlaying(
     /** The sideways skip, whose slide the credits follow; see [lockScreenTrackSwipe]. */
     swipe: LockScreenTrackSwipe,
     modifier: Modifier = Modifier,
+    /** Fork v9: Material You frosted card instead of liquid glass. */
+    materialYou: Boolean = false,
+    /** Fork v9: the two customisable slots either side of the transport. */
+    leftShortcut: LockShortcut = LockShortcut.LIKE,
+    rightShortcut: LockShortcut = LockShortcut.LYRICS,
+    /** Fork v9: the standing karaoke mic beside the right slot (v8 layout). */
+    showKaraokeMic: Boolean = true,
+    shuffleOn: Boolean = false,
+    /** Player.REPEAT_MODE_* for the repeat slot's lit state. */
+    repeatMode: Int = 0,
+    sleepTimerOn: Boolean = false,
+    /** Fork v9: every slot action except KARAOKE, which renders its own mic. */
+    onShortcut: (LockShortcut) -> Unit = {},
+    /** Fork v11: torch state, so a FLASHLIGHT slot shows on/off. */
+    torchOn: Boolean = false,
+    leftAppPackage: String = "",
+    rightAppPackage: String = "",
+    onOpenCustomApp: (String) -> Unit = {},
 ) {
+    // Fork v8: the card content's measured height, so the karaoke panel can
+    // float clear above the card's top edge (see LockTransport). Measured,
+    // not assumed: a larger font scale grows the credits and the scrubber.
+    var contentHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     CompositionLocalProvider(LocalPlayerChrome provides true) {
-        Column(modifier.fillMaxWidth()) {
+        Column(
+            modifier.fillMaxWidth().onSizeChanged {
+                contentHeight = with(density) { it.height.toDp() }
+            },
+        ) {
             SlidingSongInfo(
                 song = song,
                 transition = swipe.transition,
                 modifier = Modifier.fillMaxWidth().additiveChrome(true),
-            ) { infoSong -> LockCredits(infoSong) }
-            Spacer(Modifier.height(10.dp))
-            LockScrubber(positionMs = positionMs, durationMs = durationMs, onSeek = onSeek)
-            Spacer(Modifier.height(4.dp))
+            ) { infoSong -> LockCredits(infoSong, materialYou) }
+            Spacer(Modifier.height(if (materialYou) 12.dp else 10.dp))
+            LockScrubber(positionMs = positionMs, durationMs = durationMs, onSeek = onSeek, materialYou = materialYou, isPlaying = isPlaying)
+            // The wavy bar keeps clear air before the transport row.
+            Spacer(Modifier.height(if (materialYou) 8.dp else 4.dp))
             LockTransport(
                 isPlaying = isPlaying,
                 isLoading = isLoading,
@@ -118,6 +170,27 @@ fun LockScreenNowPlaying(
                 onNext = onNext,
                 lyricsOpen = lyricsOpen,
                 onToggleLyrics = onToggleLyrics,
+                materialYou = materialYou,
+                leftShortcut = leftShortcut,
+                rightShortcut = rightShortcut,
+                showKaraokeMic = showKaraokeMic,
+                shuffleOn = shuffleOn,
+                repeatMode = repeatMode,
+                sleepTimerOn = sleepTimerOn,
+                onShortcut = onShortcut,
+                torchOn = torchOn,
+                leftAppPackage = leftAppPackage,
+                rightAppPackage = rightAppPackage,
+                onOpenCustomApp = onOpenCustomApp,
+                karaokePanelLift = if (contentHeight > 0.dp) {
+                    // Mic top sits contentHeight-29dp below the card's top
+                    // edge (16dp card padding, 56dp transport row, 34dp disc
+                    // centred in it); the panel's own gap above the mic is
+                    // ~10dp, so this lands its foot 12dp above the card.
+                    (contentHeight - 27.dp).coerceAtLeast(0.dp)
+                } else {
+                    120.dp
+                },
             )
         }
     }
@@ -129,9 +202,12 @@ fun LockScreenNowPlaying(
  * and sits in the middle, one that doesn't fills the width and scrolls.
  */
 @Composable
-private fun LockCredits(song: Song) {
+private fun LockCredits(song: Song, materialYou: Boolean = false) {
     var titleOverflowing by remember(song.videoId) { mutableStateOf(false) }
-    val artistColor = chromeWhite(0.55f)
+    // Fork v11: in Material You the artist line takes the song
+    // palette's accent (the lock chrome wraps this card in a scheme
+    // derived from the artwork); liquid glass keeps its chrome white.
+    val artistColor = if (materialYou) MaterialTheme.colorScheme.primary else chromeWhite(0.55f)
     // The blend is on the sliding box round both blocks: a layer per block
     // would add each onto the other mid-slide rather than onto the cover.
     Column(
@@ -140,7 +216,10 @@ private fun LockCredits(song: Song) {
     ) {
         MarqueeText(
             text = song.title,
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = LOCK_CREDIT_SIZE),
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = if (materialYou) 22.sp else LOCK_CREDIT_SIZE,
+                fontWeight = if (materialYou) FontWeight.W700 else null,
+            ),
             color = Color.White,
             leading = if (song.isExplicit == true) {
                 { ExplicitBadge(color = artistColor) }
@@ -151,7 +230,7 @@ private fun LockCredits(song: Song) {
         )
         MarqueeText(
             text = song.artist,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.W500, fontSize = LOCK_CREDIT_SIZE),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.W500, fontSize = if (materialYou) 18.sp else LOCK_CREDIT_SIZE),
             color = artistColor,
             startDelayMillis = if (titleOverflowing) MARQUEE_ARTIST_STAGGER_MS else 0L,
         )
@@ -163,7 +242,7 @@ private val LOCK_CREDIT_SIZE = 18.sp
 
 /** Elapsed, the bar, and what is left; dragged, it scrubs and seeks on letting go. */
 @Composable
-private fun LockScrubber(positionMs: () -> Long, durationMs: Long, onSeek: (Long) -> Unit) {
+private fun LockScrubber(positionMs: () -> Long, durationMs: Long, onSeek: (Long) -> Unit, materialYou: Boolean = false, isPlaying: Boolean = false) {
     var scrub by remember { mutableStateOf<Float?>(null) }
     val duration = durationMs.coerceAtLeast(0L)
     val played = scrub?.let { (it * duration).toLong() } ?: positionMs().coerceIn(0L, duration)
@@ -188,10 +267,17 @@ private fun LockScrubber(positionMs: () -> Long, durationMs: Long, onSeek: (Long
             idleHeight = 6.dp,
             activeHeight = 11.dp,
             vibrant = ink != null,
-            activeColor = ink?.active ?: Color.White.copy(alpha = 0.92f),
-            inactiveColor = ink?.inactive ?: Color.White.copy(alpha = 0.26f),
-            markerColor = ink?.marker ?: Color.White.copy(alpha = 0.5f),
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            // Fork v11: Material You progress in the song's accent.
+            activeColor = if (materialYou) MaterialTheme.colorScheme.primary
+                else ink?.active ?: Color.White.copy(alpha = 0.92f),
+            inactiveColor = if (materialYou) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.26f)
+                else ink?.inactive ?: Color.White.copy(alpha = 0.26f),
+            markerColor = if (materialYou) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                else ink?.marker ?: Color.White.copy(alpha = 0.5f),
+            wavy = materialYou,
+            // Fork v12.3.1: undulating while it advances (Material 3 Expressive).
+            waveAnimated = materialYou && isPlaying,
+            modifier = Modifier.weight(1f).padding(horizontal = if (materialYou) 12.dp else 8.dp),
         )
         Text(
             text = "-" + lockTime((duration - played).coerceAtLeast(0L)),
@@ -221,6 +307,20 @@ private fun LockTransport(
     onNext: () -> Unit,
     lyricsOpen: Boolean,
     onToggleLyrics: () -> Unit,
+    /** Fork v8: how far the karaoke panel floats above its mic, clear of the card. */
+    karaokePanelLift: Dp,
+    materialYou: Boolean = false,
+    leftShortcut: LockShortcut = LockShortcut.LIKE,
+    rightShortcut: LockShortcut = LockShortcut.LYRICS,
+    showKaraokeMic: Boolean = true,
+    shuffleOn: Boolean = false,
+    repeatMode: Int = 0,
+    sleepTimerOn: Boolean = false,
+    onShortcut: (LockShortcut) -> Unit = {},
+    torchOn: Boolean = false,
+    leftAppPackage: String = "",
+    rightAppPackage: String = "",
+    onOpenCustomApp: (String) -> Unit = {},
 ) {
     val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
     val previousMotion = rememberPlayerSkipMotion(active = true, reduceMotion = reduceAnimation)
@@ -237,19 +337,31 @@ private fun LockTransport(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (canLike) {
-            // Dodged into the cover as the lyrics glyph is, outlined or filled.
-            BottomGlyph(
-                icon = if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
-                contentDescription = stringResource(if (liked) Res.string.remove_from_liked else Res.string.like),
-                onClick = onToggleLike,
-                haptic = if (liked) Haptic.ToggleOff else Haptic.ToggleOn,
-                iconSize = 25.dp,
-                vibrant = true,
-            )
-        } else {
-            Spacer(Modifier.size(34.dp))
-        }
+        LockSlot(
+            action = leftShortcut,
+            liked = liked,
+            canLike = canLike,
+            lyricsOpen = lyricsOpen,
+            shuffleOn = shuffleOn,
+            repeatMode = repeatMode,
+            sleepTimerOn = sleepTimerOn,
+            karaokePanelLift = karaokePanelLift,
+            karaokePanelRightShift = (-46).dp,
+            onShortcut = onShortcut,
+            torchOn = torchOn,
+            materialYou = materialYou,
+            appPackage = leftAppPackage,
+            onOpenCustomApp = onOpenCustomApp,
+        )
+        Box(
+            Modifier.then(
+                if (materialYou) Modifier
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                else Modifier,
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
         TransportGlyph(
             icon = Res.drawable.ic_player_previous,
             contentDescription = stringResource(Res.string.widget_previous),
@@ -261,9 +373,34 @@ private fun LockTransport(
             skipMotion = previousMotion,
             skipPrevious = true,
         )
+        }
         if (isLoading && !isPlaying) {
             Box(Modifier.size(LOCK_TOUCH_SIZE), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(26.dp))
+            }
+        } else if (materialYou) {
+            // Expressive: big tonal play button, frosted tinted, its
+            // shape morphing circle (playing) to squircle (paused).
+            val corner by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (isPlaying) 36.dp else 24.dp,
+                label = "playShape",
+            )
+            Box(
+                Modifier
+                    .size(72.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(corner))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.82f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                TransportGlyph(
+                    icon = if (isPlaying) Res.drawable.ic_player_pause else Res.drawable.ic_player_play,
+                    contentDescription = stringResource(if (isPlaying) Res.string.pause else Res.string.play),
+                    size = LOCK_PLAY_SIZE,
+                    touchSize = 72.dp,
+                    onClick = onPlayPause,
+                    haptic = if (isPlaying) Haptic.Pause else Haptic.Resume,
+                    playPauseMotion = playPauseMotion,
+                )
             }
         } else {
             TransportGlyph(
@@ -276,6 +413,15 @@ private fun LockTransport(
                 playPauseMotion = playPauseMotion,
             )
         }
+        Box(
+            Modifier.then(
+                if (materialYou) Modifier
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
+                else Modifier,
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
         TransportGlyph(
             icon = Res.drawable.ic_player_next,
             contentDescription = stringResource(Res.string.widget_next),
@@ -287,15 +433,43 @@ private fun LockTransport(
             haptic = Haptic.SkipNext,
             skipMotion = nextMotion,
         )
-        // The main player's own lyrics button: dodged into the cover, and lit
-        // while the lyrics are up.
-        BottomGlyph(
-            icon = BitChordIcons.LyricsQuote,
-            contentDescription = stringResource(if (lyricsOpen) Res.string.close_lyrics else Res.string.open_lyrics),
-            onClick = onToggleLyrics,
-            highlighted = lyricsOpen,
-            vibrant = true,
-        )
+        }
+        // Fork v7: karaoke beside lyrics, bottom-right of the card as the user
+        // asked. The main player's own mic control: tap toggles karaoke
+        // (buffer hold included), all without unlocking. Hidden when the
+        // feature is off in Settings. Fork v8: while on, its stem panel
+        // floats above the card at the right — discs lined up with the
+        // card's right content edge (44dp lyrics glyph + 2dp gap past the
+        // mic) — instead of across the title, artist and scrubber.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val karaokeFeature by PlayerSettings.karaokeFeature.collectAsStateWithLifecycle()
+            // Fork v9: the standing mic of the v8 layout, present unless a
+            // slot itself is KARAOKE (then that slot is the mic, panel and
+            // all) or the feature is off. The panel still floats above the
+            // card at the right, discs lined up with its right content edge.
+            // Fork v11: the standing mic moved out of the card — it
+            // floats over the lyrics, right side, only while they are
+            // open (host draws it). Nothing karaoke here without lyrics.
+            if (karaokeFeature && showKaraokeMic) {
+                // (kept for layout parity: no mic in the transport row)
+            }
+            LockSlot(
+                action = rightShortcut,
+                liked = liked,
+                canLike = canLike,
+                lyricsOpen = lyricsOpen,
+                shuffleOn = shuffleOn,
+                repeatMode = repeatMode,
+                sleepTimerOn = sleepTimerOn,
+                karaokePanelLift = karaokePanelLift,
+                karaokePanelRightShift = 0.dp,
+                onShortcut = onShortcut,
+                torchOn = torchOn,
+                materialYou = materialYou,
+                appPackage = rightAppPackage,
+                onOpenCustomApp = onOpenCustomApp,
+            )
+        }
     }
 }
 
@@ -437,3 +611,292 @@ fun LockScreenLyrics(
 private val LOCK_SKIP_SIZE = 37.dp
 private val LOCK_PLAY_SIZE = 52.dp
 private val LOCK_TOUCH_SIZE = 56.dp
+
+/**
+ * Fork v9: one customisable lock slot in the transport row. KARAOKE renders
+ * the mic itself, so its stem panel floats above the card exactly as the
+ * standing mic's does; every other action is the host's to run. Glyphs are
+ * the player's own, dodged into the cover, lit while their state is on.
+ * FLASHLIGHT / OPEN_APP draw their real glyphs here too (Fork v11).
+ */
+@Composable
+private fun LockSlot(
+    action: LockShortcut,
+    liked: Boolean,
+    canLike: Boolean,
+    lyricsOpen: Boolean,
+    shuffleOn: Boolean,
+    repeatMode: Int,
+    sleepTimerOn: Boolean,
+    karaokePanelLift: Dp,
+    karaokePanelRightShift: Dp,
+    onShortcut: (LockShortcut) -> Unit,
+    torchOn: Boolean = false,
+    materialYou: Boolean = false,
+    appPackage: String = "",
+    onOpenCustomApp: (String) -> Unit = {},
+) {
+    when (action) {
+        LockShortcut.NONE -> Spacer(Modifier.size(34.dp))
+        LockShortcut.KARAOKE -> {
+            val karaokeFeature by PlayerSettings.karaokeFeature.collectAsStateWithLifecycle()
+            // Fork v12.5.3 : a karaoke slot he placed himself
+            // always paints its mic and works — lyrics open or not.
+            // The v11 lyrics-only rule left his left slot an empty
+            // spacer: no icon, dead tap.
+            if (karaokeFeature) {
+                KaraokeControl(
+                    panelLift = karaokePanelLift,
+                    panelRightShift = karaokePanelRightShift,
+                    lockPanel = true,
+                )
+            } else {
+                Spacer(Modifier.size(34.dp))
+            }
+        }
+        LockShortcut.LIKE -> if (canLike) {
+            BottomGlyph(
+                icon = if (PlayerSettings.likeHeart.collectAsStateWithLifecycle().value) {
+                    if (liked) BitChordIcons.HeartFilled else BitChordIcons.Heart
+                } else if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,
+                contentDescription = stringResource(
+                    if (liked) Res.string.remove_from_liked else Res.string.like,
+                ),
+                onClick = { onShortcut(action) },
+                haptic = if (liked) Haptic.ToggleOff else Haptic.ToggleOn,
+                iconSize = 25.dp,
+                vibrant = true,
+            )
+        } else {
+            Spacer(Modifier.size(34.dp))
+        }
+        LockShortcut.LYRICS -> BottomGlyph(
+            icon = BitChordIcons.LyricsQuote,
+            contentDescription = stringResource(
+                if (lyricsOpen) Res.string.close_lyrics else Res.string.open_lyrics,
+            ),
+            onClick = { onShortcut(action) },
+            highlighted = lyricsOpen,
+            vibrant = true,
+        )
+        LockShortcut.SHUFFLE -> BottomGlyph(
+            icon = BitChordIcons.Shuffle,
+            contentDescription = stringResource(Res.string.queue_shuffle),
+            onClick = { onShortcut(action) },
+            highlighted = shuffleOn,
+            vibrant = true,
+        )
+        LockShortcut.REPEAT -> BottomGlyph(
+            icon = BitChordIcons.Repeat,
+            contentDescription = stringResource(Res.string.queue_repeat),
+            onClick = { onShortcut(action) },
+            highlighted = repeatMode != 0,
+            vibrant = true,
+        )
+        LockShortcut.QUEUE -> BottomGlyph(
+            icon = BitChordIcons.Queue,
+            contentDescription = stringResource(Res.string.queue),
+            onClick = { onShortcut(action) },
+            vibrant = true,
+        )
+        LockShortcut.SLEEP_TIMER -> BottomGlyph(
+            icon = BitChordIcons.Clock,
+            contentDescription = stringResource(Res.string.lock_sleep_timer),
+            onClick = { onShortcut(action) },
+            highlighted = sleepTimerOn,
+            vibrant = true,
+        )
+        // Fork v11: real glyphs. A music note stood in here until the user
+        // put the flashlight in this slot and got a note; the torch now
+        // shows on/off, and open-app its own arrow-out-of-box.
+        LockShortcut.FLASHLIGHT -> BottomGlyph(
+            icon = if (torchOn) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
+            contentDescription = stringResource(Res.string.lock_flashlight),
+            onClick = { onShortcut(action) },
+            highlighted = torchOn,
+            vibrant = true,
+        )
+        LockShortcut.NOW_PLAYING -> BottomGlyph(
+            icon = Icons.Rounded.GraphicEq,
+            contentDescription = stringResource(Res.string.lock_now_playing),
+            onClick = { onShortcut(action) },
+            vibrant = true,
+        )
+        // Fork v11.2: the chosen app as a one-tint glyph, like every
+        // other slot beside the transport, in a glass disc (frosted
+        // Material You container in that style). Gone app: empty slot.
+        LockShortcut.CUSTOM_APP -> {
+            val appIcon = rememberLockAppIcon(appPackage)
+            if (appIcon != null) {
+                val scheme = MaterialTheme.colorScheme
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (materialYou) scheme.primaryContainer.copy(alpha = 0.72f)
+                            else Color.White.copy(alpha = 0.10f),
+                        )
+                        .border(
+                            0.8.dp,
+                            if (materialYou) scheme.outlineVariant.copy(alpha = 0.5f)
+                            else Color.White.copy(alpha = 0.18f),
+                            CircleShape,
+                        )
+                        .clickable { onOpenCustomApp(appPackage) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.foundation.Image(
+                        bitmap = appIcon,
+                        contentDescription = stringResource(Res.string.lock_open_custom_app),
+                        colorFilter = ColorFilter.tint(
+                            if (materialYou) scheme.onPrimaryContainer else VibrantChromeInk,
+                        ),
+                        modifier = Modifier
+                            .size(26.dp)
+                            .then(if (materialYou) Modifier else Modifier.vibrantChrome(true)),
+                    )
+                }
+            } else {
+                Spacer(Modifier.size(44.dp))
+            }
+        }
+        LockShortcut.CAST -> BottomGlyph(
+            icon = if (PlayerSettings.castIconGoogle.collectAsStateWithLifecycle().value) Icons.Rounded.Cast else BitChordIcons.AirPlay,
+            contentDescription = "Cast",
+            onClick = { onShortcut(action) },
+            vibrant = true,
+        )
+        // Fork: the BitChord + logo monochrome at one tint in its
+        // disc, like the custom-app slot — no arrow, no red logo.
+        LockShortcut.OPEN_APP -> {
+            val ownPackage = androidx.compose.ui.platform.LocalContext.current.packageName
+            val logo = rememberLockAppIcon(ownPackage)
+            if (logo != null) {
+                val scheme = MaterialTheme.colorScheme
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (materialYou) scheme.primaryContainer.copy(alpha = 0.72f)
+                            else Color.White.copy(alpha = 0.10f),
+                        )
+                        .border(
+                            0.8.dp,
+                            if (materialYou) scheme.outlineVariant.copy(alpha = 0.5f)
+                            else Color.White.copy(alpha = 0.18f),
+                            CircleShape,
+                        )
+                        .clickable { onShortcut(action) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.foundation.Image(
+                        bitmap = logo,
+                        contentDescription = stringResource(Res.string.lock_open_app),
+                        colorFilter = ColorFilter.tint(
+                            if (materialYou) scheme.onPrimaryContainer else VibrantChromeInk,
+                        ),
+                        modifier = Modifier
+                            .size(26.dp)
+                            .then(if (materialYou) Modifier else Modifier.vibrantChrome(true)),
+                    )
+                }
+            } else {
+                BottomGlyph(
+                    icon = Icons.Rounded.OpenInNew,
+                    contentDescription = stringResource(Res.string.lock_open_app),
+                    onClick = { onShortcut(action) },
+                    vibrant = true,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Fork v9: the karaoke mic for a round lock button under the card, panel
+ * floating above the card ([panelLift] measured by the host). Public
+ * wrapper round the player's own control.
+ */
+@Composable
+fun LockKaraokeButton(panelLift: Dp, panelRightShift: Dp = 0.dp) {
+    val karaokeFeature by PlayerSettings.karaokeFeature.collectAsStateWithLifecycle()
+    if (karaokeFeature) {
+        KaraokeControl(
+            panelLift = panelLift,
+            panelRightShift = panelRightShift,
+            lockPanel = true,
+        )
+    }
+}
+
+/**
+ * Fork v11.2: an installed app's icon as a one-tint mask (white ink,
+ * alpha from the glyph), or null if the app is gone. The adaptive
+ * icon's monochrome layer — the themed-icon glyph — is the source
+ * when the app ships one; otherwise the foreground/full icon's
+ * luminance becomes the ink, so the mark still reads at one tint
+ * beside the transport glyphs.
+ */
+@Composable
+private fun rememberLockAppIcon(
+    packageName: String,
+): androidx.compose.ui.graphics.ImageBitmap? {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember(packageName) {
+        if (packageName.isBlank()) {
+            null
+        } else {
+            runCatching {
+                val icon = context.packageManager.getApplicationIcon(packageName)
+                val adaptive = icon as? android.graphics.drawable.AdaptiveIconDrawable
+                val monochrome = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    adaptive?.monochrome
+                } else {
+                    null
+                }
+                val source = monochrome ?: adaptive?.foreground ?: icon
+                val size = 192
+                val raw = android.graphics.Bitmap.createBitmap(
+                    size, size, android.graphics.Bitmap.Config.ARGB_8888,
+                )
+                val canvas = android.graphics.Canvas(raw)
+                if (adaptive != null && source !== icon) {
+                    // Adaptive layers are drawn on a 108dp canvas with a
+                    // 72dp safe zone; scale so the safe zone fills us.
+                    val scale = size / 72f
+                    canvas.scale(scale, scale)
+                    canvas.translate(-18f, -18f)
+                    source.setBounds(0, 0, 108, 108)
+                } else {
+                    source.setBounds(0, 0, size, size)
+                }
+                source.draw(canvas)
+                val pixels = IntArray(size * size)
+                raw.getPixels(pixels, 0, size, 0, 0, size, size)
+                for (i in pixels.indices) {
+                    val px = pixels[i]
+                    val a = android.graphics.Color.alpha(px)
+                    val ink = if (monochrome != null) {
+                        a
+                    } else {
+                        // No themed glyph: luminance is the ink, so
+                        // light marks on the icon stay readable.
+                        val lum = (0.299f * android.graphics.Color.red(px) +
+                            0.587f * android.graphics.Color.green(px) +
+                            0.114f * android.graphics.Color.blue(px)) / 255f
+                        (a * (0.25f + 0.75f * lum)).toInt().coerceIn(0, 255)
+                    }
+                    pixels[i] = android.graphics.Color.argb(ink, 255, 255, 255)
+                }
+                val mask = android.graphics.Bitmap.createBitmap(
+                    size, size, android.graphics.Bitmap.Config.ARGB_8888,
+                )
+                mask.setPixels(pixels, 0, size, 0, 0, size, size)
+                mask.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+}
+

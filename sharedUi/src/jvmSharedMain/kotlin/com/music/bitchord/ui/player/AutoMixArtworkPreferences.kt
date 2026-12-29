@@ -13,7 +13,7 @@ data class AutoMixArtworkPreferences(
     val skipMiniThrough: Long = 0L,
 ) {
     internal fun gate(automix: Boolean, mini: Boolean = false) = AutoMixArtworkGate(
-        enabled = automix && (if (mini) miniPlayerTransition else artTransition),
+        enabled = if (mini) miniPlayerTransition else artTransition,
         skipThrough = if (mini) skipMiniThrough else skipArtworkThrough,
     )
 

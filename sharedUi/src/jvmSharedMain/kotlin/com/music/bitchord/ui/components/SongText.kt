@@ -38,7 +38,15 @@ import androidx.compose.ui.unit.sp
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.ui.graphics.fadingEdges
 
+/** Fork v12.5.2 : Material You style active — no bevels anywhere. */
+val LocalMaterialYouStyle = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Fork: badge visibility switches from settings. */
+val LocalHideVideoBadge = androidx.compose.runtime.staticCompositionLocalOf { false }
+val LocalHideExplicitBadge = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 fun Modifier.thumbnailBorder(shape: Shape): Modifier = composed {
+    if (LocalMaterialYouStyle.current) return@composed this
     this.border(
         width = 1.dp,
         color = if (isSystemInDarkTheme()) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.15f),
@@ -66,7 +74,7 @@ fun ExplicitSongTitle(
     fadeOverflow: Boolean = false,
 ) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (song.isExplicit == true) {
+        if (song.isExplicit == true && !LocalHideExplicitBadge.current) {
             ExplicitBadge(badgeColor)
             Spacer(Modifier.width(6.dp))
         }
@@ -156,6 +164,7 @@ private val FullFade = { 1f }
  */
 @Composable
 fun ExplicitBadge(color: Color, modifier: Modifier = Modifier) {
+    if (LocalHideExplicitBadge.current) return
     val measurer = rememberTextMeasurer()
     // W800, the Bold cut in this app's family: a step up from the Semibold
     // the label's Bold draws. No tracking, which sat the letter left of centre.

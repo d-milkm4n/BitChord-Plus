@@ -70,10 +70,11 @@ private val FootFade = Brush.verticalGradient(
  * of the screen. Haze lays it under the blurred content, so along the top edge
  * the frosting settles into the page's own colour rather than into black.
  *
- * Sampled at a third and scaled back up. At full resolution this strip was the
- * most expensive thing drawn on a feed — around 5ms of GPU time a frame against
- * an 8.3ms budget at 120Hz — and a blur is low-frequency by definition: a third
- * of the pixels carries the same picture.
+ * Sampled at a quarter (Fork v11; a third before) and scaled back up. At
+ * full resolution this strip was the most expensive thing drawn on a feed —
+ * around 5ms of GPU time a frame against an 8.3ms budget at 120Hz — and a
+ * blur is low-frequency by definition: a quarter of the pixels carries the
+ * same picture, and the foot fade hides the softer upscale.
  */
 @OptIn(ExperimentalHazeApi::class)
 @Composable
@@ -100,7 +101,7 @@ fun TopFadeBlur(
                 tints = emptyList()
                 blurRadius = BLUR_MAX
                 noiseFactor = 0f
-                inputScale = HazeInputScale.Fixed(0.33f)
+                inputScale = HazeInputScale.Fixed(0.25f) // Fork v11: was 0.33
                 progressive = HazeProgressive.verticalGradient(
                     easing = EaseInOut,
                     startIntensity = 1f,

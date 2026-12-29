@@ -128,6 +128,7 @@
     <string name="karaoke_start">따라 부르기: 보컬 줄이기</string>
     <string name="karaoke_stop">따라 부르기 중지</string>
     <string name="karaoke_preparing">보컬 준비 중</string>
+    <string name="karaoke_panel_close">가라오케 패널 닫기</string>
     <string name="karaoke_not_on_output">이 출력에서는 노래방 기능이 오디오를 바꿀 수 없습니다</string>
     <string name="karaoke_failed">노래방 기능이 이 곡을 읽지 못했습니다</string>
     <string name="karaoke_stem_vocals">보컬</string>
@@ -152,6 +153,7 @@
     <string name="card_songs_format">%1$s곡</string>
     <string name="card_views_format">조회 %1$s회</string>
     <string name="clear_search">검색 지우기</string>
+    <string name="voice_search">음성 검색</string>
     <string name="downloaded">다운로드 완료</string>
     <string name="explore">탐색</string>
     <string name="library">라이브러리</string>
@@ -319,4 +321,32 @@
     <plurals name="library_item_count">
         <item quantity="other">%1$d개 항목</item>
     </plurals>
+    <!-- v7 translations -->
+    <string name="connect_output_subtitle">데스크톱용 BitChord · 같은 네트워크</string>
+    <string name="connect_output_playing_there">저쪽에서 %1$s 재생 중</string>
+    <string name="queue_shuffle">셔플</string>
+    <string name="queue_repeat">반복</string>
+    <string name="queue_automix">AutoMix</string>
+    <string name="queue_automix_on">AutoMix 켜짐</string>
+    <string name="queue_automix_off">AutoMix 꺼짐</string>
+    <string name="queue_continue_playing">계속 재생</string>
+    <string name="queue_from_source">%1$s에서</string>
+    <string name="queue_from_queue">대기열에서</string>
+    <string name="queue_from_autoplay">AutoPlay에서</string>
+    <string name="queue_from_autoplay_repeat_all">AutoPlay에서 (대기열 반복 중, AutoPlay 일시정지)</string>
+    <string name="queue_from_autoplay_repeat_one">AutoPlay에서 (곡 반복 중, 비슷한 음악은 건너뛰기)</string>
+    <string name="queue_is_empty">대기열이 비어 있습니다</string>
+    <string name="santa_cap_play">크리스마스 음악 재생</string>
+    <string name="search_top_result">최상위 결과</string>
+    <string name="search_section_songs">곡</string>
+    <string name="search_section_more">더보기</string>
+    <string name="search_filter_all">전체</string>
+    <string name="search_filter_videos">동영상</string>
+    <string name="lyrics_source_picker">가사 소스 선택</string>
+    <string name="lock_sleep_timer">취침 타이머</string>
+    <string name="lock_flashlight">손전등</string>
+    <string name="lock_open_app">BitChord 열기</string>
+    <string name="lock_now_playing">Now Playing</string>
+    <string name="lock_open_custom_app">앱 열기</string>
+    <string name="lock_cast">Cast</string>
 </resources>

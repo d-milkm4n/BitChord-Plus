@@ -39,6 +39,26 @@ interface AppUiHost {
      * [artistName], for Home's Top Picks. Null as for [releaseMotion].
      */
     suspend fun artistMotion(browseId: String, artistName: String): CanvasArtwork? = null
+
+    /**
+     * Whether YouTube pairs the catalogue track [videoId] with a music
+     * video — the fork's Spotify-style badge, on every song row everywhere,
+     * not only albums. [isVideo] rows answer themselves. Cached by the
+     * host, so a row scrolling back asks nothing again.
+     */
+    suspend fun hasOfficialVideo(
+        videoId: String,
+        isVideo: Boolean,
+        title: String = "",
+        artist: String = "",
+    ): Boolean = isVideo
+
+    /**
+     * The badge answer already known for [videoId], read synchronously
+     * so a known badge paints in the row's first frame; null when it
+     * still has to be asked through [hasOfficialVideo].
+     */
+    fun cachedOfficialVideo(videoId: String): Boolean? = null
 }
 
 object AppUi {

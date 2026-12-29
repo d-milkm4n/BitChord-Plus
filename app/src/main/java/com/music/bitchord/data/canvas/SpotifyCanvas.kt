@@ -61,7 +61,7 @@ object SpotifyCanvas {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val CANVAS_URL_REGEX = Regex("""https://[^"'\s\x00-\x1F]+\.cnvs\.mp4""")
 
-    private data class TrackHit(val uri: String, val title: String, val artist: String, val album: String?)
+    private data class TrackHit(val uri: String, val title: String, val artist: String, val album: String?, val durationMs: Long? = null)
 
     private fun disabled(): Boolean = AppSettings.disableSpotifyCanvas.value
 
@@ -102,17 +102,14 @@ object SpotifyCanvas {
             artist = hit.artist,
             album = hit.album,
             source = CanvasSource.SPOTIFY,
+            durationMs = hit.durationMs,
         )
     }
 
     /**
-     * Doesn't re-check the hit's title and artist the way [searchViaRest]
-     * does: the fields a GraphQL response like this carries aren't published
-     * anywhere, so pulling `name`/`artists` back out the way the REST
-     * response's documented shape allows would be a guess. Spotify's own
-     * relevance ranking on a "title artist album" query is trusted instead,
-     * the same way [firstTrackUri] trusts an album's own track listing rather
-     * than re-checking it.
+     * Pathfinder search, held to the same title+artist match as REST: the
+     * GraphQL shape isn't published, so names are read defensively and a hit
+     * that won't state them is not taken on relevance alone.
      */
     private fun searchViaPathfinder(title: String, artist: String, album: String?, token: String): TrackHit? {
         if (disabled()) return null
@@ -159,24 +156,49 @@ object SpotifyCanvas {
             return null
         }
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-        val firstItem = root?.get("data")?.jsonObject
+        val items = root?.get("data")?.jsonObject
             ?.get("searchV2")?.jsonObject
             ?.get("tracksV2")?.jsonObject
             ?.get("items")?.jsonArray
-            ?.firstOrNull()
-            ?.jsonObject?.get("item")?.jsonObject
-            ?.get("data")?.jsonObject
-        if (firstItem == null) {
+        if (items.isNullOrEmpty()) {
             Log.w(TAG, "pathfinder response had no hit (http $code): ${body.take(200)}")
             return null
         }
-        val uri = firstItem["uri"]?.jsonPrimitive?.contentOrNull
-            ?: firstItem["id"]?.jsonPrimitive?.contentOrNull?.let { "spotify:track:$it" }
-        if (uri == null) {
-            Log.w(TAG, "pathfinder hit had neither uri nor id")
-            return null
+        // Fork v9: never trust relevance alone. This used to take the first
+        // hit and stamp it with the wanted title/artist, so the caller's
+        // match check passed by construction — a title-only search (artist
+        // still loading) could hand back another artist's canvas. Now each
+        // hit must state its own name and artists and match both; a hit
+        // whose metadata can't be read is skipped, and if none qualifies the
+        // REST path below gets its turn.
+        for (entry in items) {
+            val data = entry.jsonObject["item"]?.jsonObject?.get("data")?.jsonObject ?: continue
+            val hitTitle = data["name"]?.jsonPrimitive?.contentOrNull ?: continue
+            val hitArtists = pathfinderArtists(data)
+            if (hitArtists.isEmpty() || !isMatch(hitTitle, hitArtists, title, artist)) continue
+            val uri = data["uri"]?.jsonPrimitive?.contentOrNull
+                ?: data["id"]?.jsonPrimitive?.contentOrNull?.let { "spotify:track:$it" }
+                ?: continue
+            val hitAlbum = data["albumOfTrack"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+            val durationMs = data["duration"]?.jsonObject?.get("totalMilliseconds")
+                ?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            return TrackHit(uri, hitTitle, hitArtists.joinToString(", "), hitAlbum ?: album, durationMs)
         }
-        return TrackHit(uri, title, artist, album)
+        Log.d(TAG, "pathfinder had no title+artist match for '$title' by '$artist'")
+        return null
+    }
+
+    /** Artist names out of a Pathfinder track, in either shape it has used. */
+    private fun pathfinderArtists(data: JsonObject): List<String> {
+        val artists = data["artists"] ?: return emptyList()
+        val array = runCatching {
+            artists.jsonObject["items"]?.jsonArray
+        }.getOrNull() ?: runCatching { artists.jsonArray }.getOrNull() ?: return emptyList()
+        return array.mapNotNull { entry ->
+            val obj = runCatching { entry.jsonObject }.getOrNull() ?: return@mapNotNull null
+            obj["profile"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+                ?: obj["name"]?.jsonPrimitive?.contentOrNull
+        }.filter { it.isNotBlank() }
     }
 
     private fun searchViaRest(title: String, artist: String, album: String?, token: String): TrackHit? {
@@ -218,7 +240,8 @@ object SpotifyCanvas {
 
             val uri = track["uri"]?.jsonPrimitive?.contentOrNull ?: continue
             val albumName = track["album"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
-            return TrackHit(uri, trackTitle, artists.joinToString(", ").ifBlank { artist }, albumName)
+            val durationMs = item["duration_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            return TrackHit(uri, trackTitle, artists.joinToString(", ").ifBlank { artist }, albumName, durationMs)
         }
         return null
     }
@@ -302,11 +325,11 @@ object SpotifyCanvas {
     }
 
     private fun isMatch(gotName: String, gotArtists: List<String>, wantName: String, wantArtist: String): Boolean {
-        if (gotName.normalizeForMatch() != wantName.normalizeForMatch()) return false
+        if (gotName.normalizeTitleForMatch() != wantName.normalizeTitleForMatch()) return false
         val wanted = splitArtists(wantArtist)
         val credited = gotArtists.map { it.normalizeForMatch() }.filter { it.isNotBlank() }
         if (wanted.isEmpty() || credited.isEmpty()) return false
-        return wanted.all { want -> credited.any { it == want } }
+        return wanted.any { want -> credited.any { it == want } }
     }
 
     // ---- Pathfinder: the `canvas` GraphQL query ------------------------

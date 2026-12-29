@@ -80,7 +80,7 @@ import kotlin.math.roundToInt
  * with nothing moving, and "Reduce dynamic blur" swaps the blurred page for a
  * plain dimming scrim, which is also the cost that setting exists to remove.
  */
-@OptIn(ExperimentalHazeMaterialsApi::class)
+@OptIn(ExperimentalHazeMaterialsApi::class, dev.chrisbanes.haze.ExperimentalHazeApi::class)
 @Composable
 fun <T : Any> HeldContextMenu(
     item: T?,
@@ -151,7 +151,11 @@ fun <T : Any> HeldContextMenu(
     // frost rather than the surface greys reading as a flat slab over it. With
     // no blur behind there is nothing for that to frost, so the plate firms up
     // to stay legible over the bare scrim.
-    val plate = (if (dark) Color.Black else Color.White).copy(alpha = if (reduceDynamicBlur) 0.85f else 0.5f)
+    val glassOpacity by AppSettings.glassOpacity.collectAsStateWithLifecycle()
+    val plate = (if (dark) Color.Black else Color.White).copy(
+        alpha = if (reduceDynamicBlur) 0.85f
+        else (0.5f * (glassOpacity / 0.4f)).coerceIn(0.10f, 0.92f),
+    )
     val hairline = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
     // The scrim does less work when the blur is there to push the page back,
     // and more when it is the only thing doing it.
@@ -194,6 +198,9 @@ fun <T : Any> HeldContextMenu(
                                 state = hazeState,
                                 style = HazeMaterials.ultraThin(MaterialTheme.colorScheme.background),
                             ) {
+                                // Fork 1.0.0 (87): nav-bar glass quality
+                                // (half resolution) for contextual menus.
+                                inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(0.5f)
                                 alpha = backdropAlpha()
                             }
                         },

@@ -34,8 +34,13 @@ internal fun outputLabel(device: AudioOutputDevice, accountName: String?): Strin
  * which they did constantly when this read `android.media.MediaRouter`'s
  * selected route and the picker read the audio devices.
  */
+/**
+ * Fork v7: null while the phone itself is the output — the user wants no
+ * "a personal phone name" line at all; the caption only names a real external
+ * output (Cast, Connect, watch, headphones, USB, HDMI).
+ */
 @Composable
-internal fun rememberAudioOutputName(accountName: String?): String {
+internal fun rememberAudioOutputName(accountName: String?): String? {
     // Off-device first, as the output glyph goes: while a PC, a Cast
     // receiver or the watch plays, no output of this phone is the one heard.
     val pcs by PlayerPlatform.host.connectOutputs.collectAsStateWithLifecycle()
@@ -45,14 +50,7 @@ internal fun rememberAudioOutputName(accountName: String?): String {
     cast.connectedName?.takeIf { it.isNotBlank() }?.let { return it }
     if (watch.active) watch.name?.takeIf { it.isNotBlank() }?.let { return it }
     val outputs = rememberAudioOutputs()
-    val active = outputs.firstOrNull { it.isActive }
-        ?: return if (accountName.isNullOrBlank()) {
-            stringResource(Res.string.this_phone)
-        } else {
-            stringResource(
-                Res.string.personal_phone,
-                accountName.trim().split(Regex("\\s+")).first(),
-            )
-        }
+    val active = outputs.firstOrNull { it.isActive } ?: return null
+    if (active.kind == AudioOutputKind.PHONE) return null
     return outputLabel(active, accountName)
 }

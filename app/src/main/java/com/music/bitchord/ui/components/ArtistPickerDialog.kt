@@ -1,6 +1,7 @@
 package com.music.bitchord.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -42,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.R
 import com.music.bitchord.data.ArtistPortraits
 import com.music.bitchord.data.model.ArtistRef
@@ -90,7 +93,14 @@ fun ArtistPickerDialog(
             Modifier
                 .width(ALERT_WIDTH)
                 .clip(RoundedCornerShape(ALERT_CORNER))
-                .background(MaterialTheme.colorScheme.surface),
+                // Liquid-glass card, same material family as the menus:
+                // translucent slab, bright rim, readable over artwork.
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = (0.88f * (AppSettings.glassOpacity.collectAsStateWithLifecycle().value / 0.4f)).coerceIn(0.18f, 0.97f)))
+                .border(
+                    0.5.dp,
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                    RoundedCornerShape(ALERT_CORNER),
+                ),
         ) {
             Column(
                 Modifier

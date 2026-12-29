@@ -106,7 +106,11 @@ internal fun FullscreenVideoPlayer(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-            ) { controlsShown = !controlsShown },
+            ) {
+                controlsShown = !controlsShown
+                // Wakes the quality button with the rest of the controls.
+                PlayerSettings.notePlayerTouch()
+            },
     ) {
         // Black with a spinner until the picture's first frame lands.
         if (!rendered) VideoLoadingBackdrop(Modifier.fillMaxSize())
@@ -142,6 +146,7 @@ internal fun FullscreenVideoPlayer(
                             while (true) {
                                 awaitPointerEvent(PointerEventPass.Initial)
                                 touches++
+                                PlayerSettings.notePlayerTouch()
                             }
                         }
                     }
@@ -169,7 +174,7 @@ internal fun FullscreenVideoPlayer(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    VideoCornerControls(fullscreen = true, onToggleFullscreen = onExitFullscreen, onOpenQuality = onOpenQuality)
+                    VideoCornerControls(onOpenQuality = onOpenQuality)
                 }
                 Box(
                     Modifier
@@ -208,38 +213,35 @@ internal fun VideoLoadingBackdrop(modifier: Modifier = Modifier) {
 }
 
 /**
- * The two glass boxes in a music video's top-right corner: the quality box —
- * the web player's VideoQuality, which reads the rendition on screen and opens
- * the quality drawer — and the full-screen button beside it.
+ * The glass box in a music video's top-right corner: the quality box —
+ * the web player's VideoQuality, which reads the rendition on screen and
+ * opens the quality drawer. No full-screen button : turning the
+ * phone or tapping the picture goes full screen, turning back or the
+ * back gesture leaves it.
  */
 @Composable
 internal fun VideoCornerControls(
-    fullscreen: Boolean,
-    onToggleFullscreen: () -> Unit,
     onOpenQuality: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    // Fork v12.3.8: the quality button stands down when the screen goes
+    // untouched for a few seconds, like the Best Part pill - same wake
+    // signal (any player touch), same 2 s, same fade. Touching the
+    // picture brings it back.
+    val wake by PlayerSettings.bestPartWake.collectAsStateWithLifecycle()
+    var awake by remember { mutableStateOf(true) }
+    LaunchedEffect(wake) {
+        awake = true
+        delay(2_000L)
+        awake = false
+    }
+    AnimatedVisibility(
+        visible = awake,
+        enter = fadeIn(tween(420)),
+        exit = fadeOut(tween(420)),
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
         VideoQualityBox(onClick = onOpenQuality)
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.Black.copy(alpha = 0.38f))
-                .clickable(onClick = onToggleFullscreen),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(22.dp),
-            )
-        }
     }
 }
 

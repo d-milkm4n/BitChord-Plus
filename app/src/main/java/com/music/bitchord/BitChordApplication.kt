@@ -76,8 +76,14 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         com.music.bitchord.ui.AppUi.install(com.music.bitchord.ui.AndroidAppUiHost)
         // BitChord Connect: the desktop app on the same network finds this
         // phone while the process is up. Keys are read lazily off disk here;
-        // the server itself starts on IO.
-        com.music.bitchord.connect.LanConnect.init(this)
+        // the server itself starts on IO. On the main thread, as in v8:
+        // fork v9 moved this (and AddonAuth below) onto a startup thread
+        // running beside AuthStore/AppSettings initialisation, and v9
+        // died on launch with a black window on a slower phone. Hotfix v10
+        // restores the v8 startup order wholesale; opening beats speed.
+        // Guarded: Connect is never worth the app not opening.
+        runCatching { com.music.bitchord.connect.LanConnect.init(this) }
+            .onFailure { android.util.Log.w("BitChord", "LanConnect init failed", it) }
         // The shared data layer (lyrics, the YouTube Music client) logs to
         // logcat on debug builds only, as the app's own DebugLog always has.
         if (BuildConfig.DEBUG) {
@@ -115,6 +121,20 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         Innertube.appLanguage = { AppCompatDelegate.getApplicationLocales().get(0)?.toLanguageTag() }
         migrateScriptOnlyAppLocale()
         LyricsTranslation.cacheDir = cacheDir
+        // Fork: video-badge answers live in filesDir, not the cache
+        // directory — they are a few bytes a track and the whole
+        // point is that they survive, so a known album badges
+        // instantly on every cold start. Warmed off the main thread;
+        // the first row to ask would read it in itself either way.
+        com.music.bitchord.data.YtMusicRepository.officialVideoCacheFile =
+            // v9: v8 asked Apple's music-video catalogue as a
+            // second witness, and Apple lists album visualisers
+            // as music videos — whole albums badged again. The
+            // witness is gone, so v8's yeses go with it.
+            java.io.File(filesDir, "official_video_badges_v9.tsv")
+        CoroutineScope(Dispatchers.IO).launch {
+            com.music.bitchord.data.YtMusicRepository.warmOfficialVideoCache()
+        }
         // PlaybackService shares this process, so seeding the cookie here means
         // stream resolution is authenticated from the first play onwards.
         authStore = AuthStore(this)
@@ -158,6 +178,11 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             CoroutineScope(Dispatchers.IO).launch { Innertube.ensureSessionScope() }
         }
         AppSettings.init(this, authStore)
+        // Fork v12.3 : warm the karaoke mic glyph off the main
+        // thread so the lock shortcut paints it instantly.
+        Thread {
+            runCatching { com.music.bitchord.ui.icons.SfIcons.MusicMicrophone }
+        }.start()
         // The durable scrobble queue: it has to be open before the first listen
         // can be accepted, and delivery starts from the flush below.
         ScrobbleRetry.install(this)
@@ -166,8 +191,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         com.music.bitchord.playback.karaoke.KaraokeDevice.install(this)
         com.music.bitchord.playback.smart.AutomixModels.install(this)
         // Restores the addon token, so the first search after a process restart
-        // doesn't have to attest the device again.
-        com.music.bitchord.data.sources.addon.AddonAuth.init(this)
+        // doesn't have to attest the device again. Main thread, as in v8
+        // (see the LanConnect note above); guarded for the same reason.
+        runCatching { com.music.bitchord.data.sources.addon.AddonAuth.init(this) }
+            .onFailure { android.util.Log.w("BitChord", "AddonAuth init failed", it) }
         // Before anything resolves a track: an addon with `checkValidLossless`
         // is gated on this, and the gate reads "no" until it has looked.
         com.music.bitchord.playback.audio.LosslessOutput.init(this)
@@ -235,8 +262,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // the decode.
         PlaylistSync.init(this)
         // Before anything could run a scheduled backup: its worker reads the
-        // account and the schedule this loads.
-        com.music.bitchord.data.backup.DriveBackup.init(this)
+        // account and the schedule this loads. Main thread, as in v8;
+        // guarded — a backup schedule is never worth the app not opening.
+        runCatching { com.music.bitchord.data.backup.DriveBackup.init(this) }
+            .onFailure { android.util.Log.w("BitChord", "DriveBackup init failed", it) }
         // Initialize LastFM with saved settings if available
         initLastfm()
         // The public "apps open right now" count; see Presence.

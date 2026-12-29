@@ -32,6 +32,12 @@
 -keep class org.mozilla.javascript.** { *; }
 -keep class org.mozilla.classfile.** { *; }
 -keep class org.schabi.newpipe.** { *; }
+# Fork v12.3.10 hotfix: v12.3.9 silenced R8's "Utils missing" warning
+# here with -dontwarn. That warning was real: the fork's init.gradle
+# disabled JavaCompile, so the vendored Java sources (this Utils and
+# the FFmpeg decoder) never reached the release dex and the app died
+# on launch. JavaCompile is re-enabled; no -dontwarn for our own
+# classes — a missing-class warning from R8 is a stop sign.
 -keep class com.grack.nanojson.** { *; }
 -keep class org.jsoup.** { *; }
 -keep class com.metrolist.** { *; }

@@ -87,7 +87,10 @@ fun AccountProfileSelector(
         )
     }
     Column(
-        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .48f))
+        // Same scrim as the iOS menus: the old 0.48 wash darkened the
+        // whole panel, glass included, past every other menu.
+        modifier = modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = if (dark) 0.30f else 0.14f))
             .clickable(onClick = onDismiss),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -100,14 +103,38 @@ fun AccountProfileSelector(
                 .fillMaxWidth()
                 .clip(shape)
                 .then(
+                    // Fork v1.0.0 (89): «quiero este menu tambien
+                    // liquid glass como la barra de navegacion» —
+                    // same liquidGlass material as the nav bar when
+                    // it is on; haze otherwise, as before.
                     if (reduceDynamicBlur) {
                         Modifier.background(MaterialTheme.colorScheme.surface)
+                    } else if (LocalLiquidGlassEnabled.current && isGlassSupported()) {
+                        // Dani: «quiero que este menú de usuario tenga
+                        // siempre un mínimo de difuminado, aunque el
+                        // slider de ajustes esté al 0. Lo hacemos por la
+                        // legibilidad» — and, corrected, that minimum is
+                        // 5dp, not 5%. A floor under the actual blur
+                        // radius; above it the slider still rules this
+                        // menu like every other glass surface.
+                        Modifier.liquidGlass(
+                            shape = shape,
+                            highQuality = true,
+                            minBlurDp = 5f,
+                        )
                     } else {
                         Modifier.optimizedHazeEffect(
                             state = hazeState,
                             style = style,
                         )
                     },
+                )
+                // A little dark tint over the glass, for legibility
+                // over a busy cover (white wash on a light surface).
+                .background(
+                    if (dark) Color.Black.copy(alpha = 0.16f)
+                    else Color.White.copy(alpha = 0.16f),
+                    shape,
                 )
                 // The same hairline the mini player and the nav bar wear.
                 .border(

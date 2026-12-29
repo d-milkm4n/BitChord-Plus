@@ -70,6 +70,12 @@ object AppleCatalogue {
         }
     }
 
+    // No hasMusicVideo here: Apple's music-video catalogue lists
+    // album visualisers as music videos («Garden Of Eden»,
+    // «WILDFLOWER», «bye» — no official video behind any of them),
+    // so it cannot witness the video badge. Tried in vc92, removed
+    // in vc93 after it badged whole albums again.
+
     /**
      * The titles a YouTube artist page vouches for — its songs and its own
      * releases (`MPRE…` pages). Playlists and other artists on its shelves are

@@ -125,6 +125,8 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
 
         override fun setLastPlayerScreen(value: LastPlayerScreen) = AppSettings.setLastPlayerScreen(value)
         override fun setLyricsOffsetMs(value: Int) = AppSettings.setLyricsOffsetMs(value)
+        override val likeHeart get() = AppSettings.likeHeart
+        override val castIconGoogle get() = AppSettings.castIconGoogle
         override val karaokeFeature get() = AppSettings.karaokeFeature
         override val karaokeEnabled get() = AppSettings.karaokeEnabled
         override val karaokeMix get() = AppSettings.karaokeMix
@@ -135,6 +137,24 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
             // A phone that can't run it never switches it on; the button says why instead.
             AppSettings.karaokeEnabled.value = on && AppSettings.karaokeFeature.value &&
                 !com.music.bitchord.playback.karaoke.KaraokeDevice.unsupported.value
+        }
+        override fun prewarmKaraoke() {
+            if (AppSettings.karaokeFeature.value) AppSettings.karaokePrewarmRequests.value++
+        }
+        override fun requestAutoplayRefill() {
+            AppSettings.autoplayRefillRequests.value++
+        }
+        override val bestPartWake get() = AppSettings.bestPartWake
+        override val globeOpensLyricsSources get() = AppSettings.globeOpensLyricsSources
+        override val glassOpacity get() = AppSettings.glassOpacity
+        override val lockMaterialYou get() = AppSettings.lockMaterialYou
+        override val lockGlassOpacity get() = AppSettings.lockGlassOpacity
+        override val lockMaterialOpacity get() = AppSettings.lockMaterialOpacity
+        override val lockMaterialTint get() = AppSettings.lockMaterialTint
+        override val lockMaterialTone get() = AppSettings.lockMaterialTone
+        override val glassBlurDp get() = AppSettings.glassBlurDp
+        override fun notePlayerTouch() {
+            AppSettings.bestPartWake.value++
         }
         override fun setKaraokeLevel(stem: com.music.bitchord.ui.player.KaraokeStem, value: Float) =
             AppSettings.setKaraokeLevel(stem, value)
@@ -164,6 +184,9 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     override fun showsMusicVideoPicture(videoId: String): Boolean = MusicOnlyPlayback.showsPicture(videoId)
 
     override val musicVideoAspect: StateFlow<Float> get() = MusicVideoEngine.aspect
+
+    override val musicVideoAmbient
+        get() = MusicVideoEngine.ambientFrame
 
     override val musicVideoQuality: StateFlow<MusicVideoQualityUi> get() = MusicVideoEngine.quality
 
@@ -281,16 +304,25 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
             .stateIn(scope, SharingStarted.Eagerly, CastUi())
     }
 
-    @Composable
-    override fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit) =
-        com.music.bitchord.ui.components.CastDialog(hazeState = hazeState, onDismiss = onDismiss)
+    // Cached once: the user, 12.3 — the mic icon took a beat to appear
+    // on the lock screen; nothing about it changes, only its timing.
+    override val karaokeIcon: androidx.compose.ui.graphics.vector.ImageVector =
+        com.music.bitchord.ui.icons.SfIcons.MusicMicrophone
 
     @Composable
-    override fun AudioPipelineDialog(hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit) =
-        com.music.bitchord.ui.components.AudioPipelineDialog(
+    override fun CastDialog(hazeState: HazeState, onDismiss: () -> Unit, surface: Modifier?) =
+        com.music.bitchord.ui.components.CastDialog(
+            hazeState = hazeState, onDismiss = onDismiss, surface = surface,
+        )
+
+    @Composable
+    override fun AudioPipelineDialog(
+        hazeState: HazeState, isPlaying: Boolean, onDismiss: () -> Unit, surface: Modifier?,
+    ) = com.music.bitchord.ui.components.AudioPipelineDialog(
             hazeState = hazeState,
             onDismiss = onDismiss,
             isPlaying = isPlaying,
+            surface = surface,
         )
 
     // The ⋯ menu's own material: a still of the player, blurred under each
@@ -434,5 +466,11 @@ private class BackdropPlayerFrost(private val backdrop: SnapshotBackdrop) : Play
 
     override fun release() = backdrop.release()
 
-    override fun Modifier.frostPanel(shape: Shape, fill: Color): Modifier = menuBackdropFrost(backdrop, shape, fill)
+    override fun Modifier.frostPanel(shape: Shape, fill: Color): Modifier {
+        // Fork v7: player drawers/popups follow the fork's glass sliders too.
+        val scaled = fill.copy(
+            alpha = (fill.alpha * (AppSettings.glassOpacity.value / 0.4f)).coerceIn(0.05f, 0.95f),
+        )
+        return menuBackdropFrost(backdrop, shape, scaled, blurDp = AppSettings.glassBlurDp.value * 3f)
+    }
 }

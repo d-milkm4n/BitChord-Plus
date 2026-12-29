@@ -36,6 +36,8 @@ data class CanvasArtwork(
      * else keeps the square [url].
      */
     val portraitUrl: String? = null,
+    /** Track length when the provider states it; a match reinforcement, never required. */
+    val durationMs: Long? = null,
 ) {
     /**
      * Whether this clip really belongs to the track we asked about.
@@ -48,20 +50,53 @@ data class CanvasArtwork(
      * may never get one, so requiring it outright would mean no canvas at all
      * for most of a session.
      */
-    fun matches(wantTitle: String, wantArtist: String, wantAlbum: String?): Boolean {
-        val titleOk = title == null || wantTitle.isBlank() ||
-            title.normalizeForMatch() == wantTitle.normalizeForMatch()
+    fun matches(
+        wantTitle: String,
+        wantArtist: String,
+        wantAlbum: String?,
+        wantDurationMs: Long? = null,
+    ): Boolean {
+        // Fork v9: title AND artist must both be stated by the provider and
+        // both match. A clip with no credited artist used to pass unchecked,
+        // and a title alone is how "Cards" by Doja Cat ended up wearing
+        // Little Mix's canvas. No metadata, no canvas — the still cover is
+        // always underneath.
+        if (title.isNullOrBlank() || artist.isNullOrBlank()) return false
+        if (wantTitle.isBlank() || wantArtist.isBlank()) return false
+        val gotTitle = title.normalizeTitleForMatch()
+        val wantedTitle = wantTitle.normalizeTitleForMatch()
+        // Spacing differs between services ("bloodonmyhands" vs
+        // "blood on my hands"); same letters, same song.
+        if (gotTitle != wantedTitle && gotTitle.replace(" ", "") != wantedTitle.replace(" ", "")) return false
 
         val titleArtists = splitArtists(wantArtist)
-        val ourArtists = splitArtists(artist.orEmpty())
-        val artistOk = artist == null || wantArtist.isBlank() ||
-            (titleArtists.isNotEmpty() && ourArtists.isNotEmpty() &&
-                titleArtists.all { want -> ourArtists.any { it == want } })
+        val ourArtists = splitArtists(artist)
+        if (titleArtists.isEmpty() || ourArtists.isEmpty()) return false
+        // Fork v12.5.2 : one exact credited artist is identity enough
+        // beside the exact title. Requiring every wanted credit killed valid
+        // canvases where YouTube lists a feature the provider omits (and
+        // vice versa); a same-titled song by someone else still fails,
+        // because none of its credits match.
+        if (!titleArtists.any { want -> ourArtists.any { it == want } }) return false
 
-        val albumOk = album.isNullOrBlank() || wantAlbum.isNullOrBlank() ||
-            album.normalizeForMatch() == wantAlbum.normalizeForMatch()
+        // Album and duration are reinforcements, never vetoes on their own:
+        // a single's canvas lives under the album on Apple/Spotify while
+        // YouTube calls the release "<title> - Single" (Fork: BEAT UP
+        // CHANEL$ by Slayyyter lost its canvas to exactly this), and track
+        // lengths differ by intros/outros between services. Only when BOTH
+        // disagree is it a different cut of a same-titled song.
+        val albumDiffers = !album.isNullOrBlank() && !wantAlbum.isNullOrBlank() &&
+            album.normalizeTitleForMatch() != wantAlbum.normalizeTitleForMatch()
+        val durationDiffers = durationMs != null && durationMs > 0 &&
+            wantDurationMs != null && wantDurationMs > 0 &&
+            kotlin.math.abs(durationMs - wantDurationMs) > DURATION_TOLERANCE_MS
+        if (albumDiffers && durationDiffers) return false
 
-        return titleOk && artistOk && albumOk
+        return true
+    }
+
+    private companion object {
+        const val DURATION_TOLERANCE_MS = 5_000L
     }
 }
 
@@ -89,6 +124,41 @@ fun splitArtists(raw: String): List<String> =
         .filter { it.isNotBlank() }
 
 private val ARTIST_SEPARATORS = Regex(
-    "(?:\\s*,\\s*|\\s*&\\s*|\\s+×\\s+|\\s+x\\s+|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bfeaturing\\b|\\bwith\\b)",
+    // Localised "with" too: YouTube Music in Spanish credits a feature as
+    // "Tate McRae con Flo Milli", Portuguese "com", French "avec", German
+    // "mit" — without these the whole credit is one unknown artist and
+    // every provider match fails (bloodonmyhands lost its Canvas to this).
+    "(?:\\s*,\\s*|\\s*&\\s*|\\s+×\\s+|\\s+x\\s+|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bfeaturing\\b|\\bwith\\b|\\bcon\\b|\\bcom\\b|\\bavec\\b|\\bmit\\b|\\bjunto a\\b)",
     RegexOption.IGNORE_CASE,
+)
+
+/**
+ * A title folded for matching: [normalizeForMatch] plus the packaging that
+ * differs between services for the same recording — "feat./ft." credits and
+ * parenthesised version suffixes ("(Radio Edit)", "[Remastered 2024]",
+ * "(feat. X)"). Only known version words come off; "(Part 2)" stays, because
+ * that is a different song.
+ */
+fun String.normalizeTitleForMatch(): String {
+    var folded = lowercase(Locale.ROOT)
+    // Parenthesised feature credits in any language come off whole:
+    // "bloodonmyhands (con Flo Milli)" is "bloodonmyhands" on Spotify/Apple.
+    folded = folded.replace(
+        Regex("""[\(\[]\s*(?:feat\.?|ft\.?|featuring|with|con|com|avec|mit|junto a)\b[^)\]]*[\)\]]"""),
+        " ",
+    )
+    folded = folded.replace(Regex("""\b(?:feat\.?|ft\.?|featuring)\b.*$"""), " ")
+    folded = folded.replace(Regex("""[\(\[][^)\]]*[\)\]]""")) { match ->
+        val inside = match.value
+        if (VERSION_WORDS.any { inside.contains(it) }) " " else inside
+    }
+    folded = folded.replace(Regex("""\s+-\s+(?:.*\b(?:remix|edit|version|remaster(?:ed)?|live|acoustic|instrumental|sped up|slowed)\b.*)$"""), " ")
+    return folded.normalizeForMatch()
+}
+
+private val VERSION_WORDS = listOf(
+    "remix", "edit", "version", "remaster", "deluxe", "explicit", "clean",
+    "radio", "single", "album", "live", "acoustic", "instrumental",
+    "sped up", "slowed", "bonus", "expanded", "anniversary", "feat", "ft.",
+    "featuring", "official", "video", "audio", "lyric", "visualizer",
 )

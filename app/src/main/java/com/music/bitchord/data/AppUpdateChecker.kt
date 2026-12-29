@@ -83,7 +83,9 @@ object AppUpdateChecker {
      * releases only through GitHub's redirect for a transferred repo, which
      * lasts as long as no new repo takes that old name.
      */
-    private const val RELEASE_REPO = "TeamBitChord/BitChord"
+    // Fork v12.3.2: updates come from the fork's own repo, with the
+    // same in-app notice/download/install as the original.
+    private const val RELEASE_REPO = "d-milkm4n/BitChord-Plus"
 
     private fun releasesUrl(repo: String) = "https://api.github.com/repos/$repo/releases"
     private fun latestReleaseUrl(repo: String) = "${releasesUrl(repo)}/latest"
@@ -118,7 +120,16 @@ object AppUpdateChecker {
         val asset: UpdateAsset?,
     )
 
-    suspend fun check() = withContext(Dispatchers.IO) {
+    suspend fun check() {
+        // Fork v12.3.2: «si nuestro fork se actualiza, quiero que
+        // aparezca el mensaje dentro de la app, como en el
+        // original». Same checker, pointed at BitChord-Plus
+        // releases; version comparison understands the fork's
+        // karaokeX.Y.Z numbering (see isNewer).
+        checkUpstream()
+    }
+
+    private suspend fun checkUpstream() = withContext(Dispatchers.IO) {
         runCatching {
             val prefix = BuildConfig.UPDATE_APK_PREFIX
             val abis = Build.SUPPORTED_ABIS.toList()
@@ -540,6 +551,24 @@ object AppUpdateChecker {
      * matches compare equal and testers never get nudged onto the real build.
      */
     private fun isNewer(latest: String, current: String): Boolean {
+        // Fork numbering: current is "1.12-karaoke12.3.2", a fork
+        // release tag is "v12.3.3" (or carries karaoke12.3.3).
+        // Compare the fork parts when either side has them.
+        fun forkParts(raw: String): List<Int>? =
+            Regex("""karaoke(\d+(?:\.\d+)*)""").find(raw)
+                ?.groupValues?.get(1)?.split(".")?.map { it.toIntOrNull() ?: 0 }
+        val lf = forkParts(latest)
+        val cf = forkParts(current)
+        if (lf != null || cf != null) {
+            val a = lf ?: parseVersion(latest.removePrefix("v")).parts
+            val b = cf ?: parseVersion(current).parts
+            for (i in 0 until maxOf(a.size, b.size)) {
+                val x = a.getOrElse(i) { 0 }
+                val y = b.getOrElse(i) { 0 }
+                if (x != y) return x > y
+            }
+            return false
+        }
         val l = parseVersion(latest)
         val c = parseVersion(current)
         for (i in 0 until maxOf(l.parts.size, c.parts.size)) {

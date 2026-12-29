@@ -18,10 +18,11 @@
   column centred by its boxes sat high. In a centre_vertical LinearLayout a
   margin moves the child by its full amount, not half.
 
-  The body is the cover itself, blurred to colour and darkened a little, the way
-  the player's lyrics and queue stand on it. RemoteViews can't blur, so it is a
-  bitmap MediaWidgetArt.pill bakes at the capsule's exact size; widget_pill_bg
-  shows it. Until it arrives, the translucent capsule stands in.
+  The body is the cover itself filling the capsule, darkened a little and
+  frosted by the glass blur slider — as the settings sample draws it.
+  RemoteViews can't blur, so it is a bitmap MediaWidgetArt.pill bakes at the
+  capsule's exact size; widget_pill_bg shows it. Until it arrives, the
+  translucent capsule stands in.
 
   The buttons are fixed squares spread by equal spacers, not weighted cells.
   Weighted, each button was a fifth of the row wide — the ripple became an oval,
@@ -113,7 +114,6 @@
                         android:id="@+id/widget_like"
                         android:layout_width="@dimen/widget_button_pill"
                         android:layout_height="@dimen/widget_button_pill"
-                        android:background="@drawable/widget_transport_button"
                         android:contentDescription="@string/like"
                         android:padding="9dp"
                         android:src="@drawable/ic_widget_star" />
@@ -169,7 +169,6 @@
                         android:id="@+id/widget_shuffle"
                         android:layout_width="@dimen/widget_button_pill"
                         android:layout_height="@dimen/widget_button_pill"
-                        android:background="@drawable/widget_transport_button"
                         android:contentDescription="@string/shuffle_off"
                         android:padding="8dp"
                         android:src="@drawable/ic_widget_shuffle" />

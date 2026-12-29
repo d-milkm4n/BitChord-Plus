@@ -108,6 +108,9 @@ fun PlayerDrawer(
      * share — asks for more so they are on screen without a scroll.
      */
     maxHeight: Dp = 560.dp,
+    /** Fork v12.5.2: a caller-supplied surface (the lock player's own
+     * glass) in place of the menu frost. Null keeps the menu frost. */
+    surface: Modifier? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
 
@@ -210,8 +213,9 @@ fun PlayerDrawer(
                 .offset { IntOffset(0, offset.roundToInt()) }
                 .clip(DRAWER_SHAPE)
                 // The ⋯ menu's frost, so the drawers and the menu read as one
-                // material over the player — see [playerMenuSurface].
-                .playerMenuSurface(DRAWER_SHAPE, hazeState)
+                // material over the player — see [playerMenuSurface]. A
+                // caller surface (lock screen) replaces it wholesale.
+                .then(surface ?: Modifier.playerMenuSurface(DRAWER_SHAPE, hazeState))
                 .clickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },

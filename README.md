@@ -112,8 +112,9 @@ giving up, it buffers smartly and lets you sing with the full band.
 - Like and shuffle on every size; Spotify Canvas or Apple Music
   animated artwork as the background, animated smoothly; progress
   bar and play/pause always up to date.
-- Optional song-colour tint for the slim widget, like the mini
-  player pill.
+- Song-colour tint slider for the slim widget, like the mini
+  player pill — and a switch to drop its cover background entirely,
+  leaving just the glass capsule over your wallpaper.
 
 ### 📸 Share to Stories
 - One Share button: a clean card over the Spotify Canvas or the
@@ -129,8 +130,8 @@ giving up, it buffers smartly and lets you sing with the full band.
 - Spotify-style video badge — only on songs with an **official**
   music video, never lyrics or audio videos — plus switches to
   hide the video and explicit badges.
-- Apple Music-style grey star next to an album's most-played
-  tracks, with its own hide switch.
+- Popular-track marker next to an album's most-played tracks —
+  Apple Music-style dot, star, or none; your choice in Settings.
 - Apple Music animated covers in the album view (never Canvas
   there), and a song-colour tint for the mini player.
 
@@ -144,6 +145,8 @@ giving up, it buffers smartly and lets you sing with the full band.
   Spotify playlists in Home and search (opt-in) — your choice.
 - App-icon picker with the fork's icons and all the original
   BitChord icons, named in your language.
+- Optional Google Drive backup (app-private folder only) and
+  one-tap import of downloads from the original BitChord.
 - In-app update notice when a new BitChord + release is out.
 - Full translations: every new string ships in all supported
   languages, not just English and Spanish.
@@ -152,7 +155,8 @@ giving up, it buffers smartly and lets you sing with the full band.
 inteligente, Liquid Glass o Material You con sliders iguales,
 Explorar en dos estilos, bloqueo y widgets (beta) renovados,
 historias con Canvas o portada animada en vídeo, distintivo solo
-para vídeos oficiales, estrellitas de populares como Apple Music
+para vídeos oficiales, marcador de populares a elegir (punto,
+estrella o ninguno)
 y mucho pulido.*
 
 ## Install
@@ -171,12 +175,13 @@ y mucho pulido.*
 
 ## API keys
 
-Some optional features use **your own** API key — Gemini AI Smart
-Search, and Last.fm sign-in — entered in Settings and stored only on
-your device. Each person uses their own key: the repository and the
-APK contain no keys, and nothing is sent anywhere except what the
-feature itself needs (your phrase to Google, your scrobbles to
-Last.fm).
+Gemini AI Smart Search uses **your own** free API key, entered in
+Settings and stored only on your device; the repository and the APK
+contain no keys. Last.fm scrobbling works as in the original
+BitChord for people who already have a Last.fm API key — Last.fm no
+longer issues keys to free accounts, so new users may not be able
+to enable it. Nothing is sent anywhere except what the feature
+itself needs (your phrase to Google, your scrobbles to Last.fm).
 
 ## Community
 
@@ -185,15 +190,15 @@ translation help are welcome in
 [Issues](https://github.com/d-milkm4n/BitChord-Plus/issues).
 
 <p align="center">
+  <a href="https://d-milkm4n.github.io/BitChord-Plus/"><img src="https://img.shields.io/badge/Website-BitChord%20%2B-e62117?style=for-the-badge" alt="Website — BitChord +" /></a>
   <a href="https://github.com/d-milkm4n/BitChord-Plus"><img src="https://img.shields.io/badge/GitHub-BitChord%20%2B-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub — BitChord +" /></a>
-  <a href="#community"><img src="https://img.shields.io/badge/Discord-coming%20soon-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord — coming soon" /></a>
-  <a href="#community"><img src="https://img.shields.io/badge/Reddit-coming%20soon-FF4500?style=for-the-badge&logo=reddit&logoColor=white" alt="Reddit — coming soon" /></a>
+  <a href="https://discord.gg/reuPGdHFR"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord — join the server" /></a>
+  <a href="https://www.reddit.com/r/BitChordPlus"><img src="https://img.shields.io/badge/Reddit-r%2FBitChordPlus-FF4500?style=for-the-badge&logo=reddit&logoColor=white" alt="Reddit — r/BitChordPlus" /></a>
 </p>
 
 <p align="center">
-  <em>Discord and Reddit are on their way — próximamente. The badges
-  above will link to the real server and subreddit as soon as they
-  exist.</em>
+  <em>Join the Discord or r/BitChordPlus on Reddit to chat, request
+  features and report bugs.</em>
 </p>
 
 ## Credits & license

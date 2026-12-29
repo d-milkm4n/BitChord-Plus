@@ -83,13 +83,15 @@ import kotlin.math.roundToInt
  * reveal a single row.
  */
 @Composable
-internal fun AudioOutputSheet(
+fun AudioOutputSheet(
     hazeState: HazeState,
     accountName: String?,
     onDismiss: () -> Unit,
     onOpenPipeline: () -> Unit,
     onOpenCast: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Fork v12.5.2: lock screen passes its player glass through. */
+    surface: Modifier? = null,
 ) {
     val outputs = rememberAudioOutputs()
     val cast by PlayerPlatform.host.castState.collectAsStateWithLifecycle()
@@ -103,6 +105,7 @@ internal fun AudioOutputSheet(
         title = stringResource(Res.string.audio_output),
         onDismiss = onDismiss,
         modifier = modifier,
+        surface = surface,
     ) {
         // Flat, with the playing one marked, rather than folded behind a
         // chevron. There are two outputs on a phone most of the time; one

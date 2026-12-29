@@ -194,7 +194,7 @@ fun AccountAndScrobblingScreen(
                     },
                     onClick = onOpenListenBrainzLogin,
                 )
-                if (listenBrainzEnabled && listenBrainzToken.isNotBlank()) {
+                if (true) { // v12.3: always visible, as in base
                     RowDivider()
                     SettingsRow(
                         icon = SfIcons.GraphicEq,
@@ -242,7 +242,7 @@ fun AccountAndScrobblingScreen(
                         }
                     },
                 )
-                if (lastfmEnabled && lastfmSessionKey.isNotBlank()) {
+                if (true) { // v12.3: always visible, as in base
                     RowDivider()
                     SettingsRow(
                         icon = SfIcons.GraphicEq,
@@ -312,7 +312,7 @@ fun AccountAndScrobblingScreen(
                         }
                     },
                 )
-                if (resonanceEnabled && resonanceConfigured) {
+                if (true) { // v12.3: always visible, as in base
                     RowDivider()
                     SettingsRow(
                         icon = SfIcons.GraphicEq,
@@ -340,7 +340,7 @@ fun AccountAndScrobblingScreen(
                 }
             }
 
-            if (lastfmEnabled && lastfmSessionKey.isNotBlank()) {
+            if (true) { // v12.3: timing always visible, as in base
                 SettingsGroup(header = stringResource(R.string.scrobble_timing)) {
                     SliderRow(
                         icon = SfIcons.Tune,
@@ -360,8 +360,9 @@ fun AccountAndScrobblingScreen(
                         value = "${(scrobbleDelayPercent * 100).roundToInt()}%",
                         sliderValue = scrobbleDelayPercent,
                         onSliderValue = { AppSettings.setScrobbleDelayPercent(it) },
-                        valueRange = 0.1f..1.0f,
-                        steps = 8,
+                        // Fork v12.3.8: minimum 3%, in 1% steps.
+                        valueRange = 0.03f..1.0f,
+                        steps = 96,
                     )
                     RowDivider()
                     SliderRow(

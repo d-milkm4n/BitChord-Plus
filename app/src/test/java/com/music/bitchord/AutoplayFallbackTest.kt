@@ -1,11 +1,20 @@
 package com.music.bitchord
 
+import com.music.bitchord.playback.MAX_QUEUED_AUTOPLAY
+import com.music.bitchord.playback.MAX_QUEUED_PARTY_AUTOPLAY
 import com.music.bitchord.playback.autoplayQueueNeedsRefresh
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutoplayFallbackTest {
+    @Test
+    fun `local autoplay queue is deep and party keeps the server cap`() {
+        // Fork v7: the user scrolled the queue and found it cut at 10.
+        assertTrue(MAX_QUEUED_AUTOPLAY >= 50)
+        assertTrue(MAX_QUEUED_PARTY_AUTOPLAY < MAX_QUEUED_AUTOPLAY)
+    }
+
     @Test
     fun `enabled autoplay refreshes when current track has no queue after it`() {
         assertTrue(

@@ -60,6 +60,8 @@ internal fun AudioPopupCard(
     doneLabel: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Fork v12.5.3 : lock screen passes the player card's surface. */
+    surface: Modifier? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
@@ -85,6 +87,7 @@ internal fun AudioPopupCard(
                     // The ⋯ menu's frost — see [PlayerDrawer], whose drawers
                     // these popups open from.
                     when {
+                        surface != null -> surface
                         reduceDynamicBlur -> Modifier.background(MenuFrostDark)
                         frost != null -> with(frost) {
                             Modifier.frostPanel(POPUP_CARD_SHAPE, MenuFrostDark.copy(alpha = MENU_FROST_ALPHA))

@@ -44,9 +44,38 @@ internal data class MediaWidgetSnapshot(
     val canLike: Boolean = false,
     /** Whether shuffle is on. Drawn by the 4×1 widget's Shuffle. */
     val shuffleEnabled: Boolean = false,
+    /** Fork v12.3 : tall widget queue lines + progress. */
+    val nextTitle: String = "",
+    val nextArtist: String = "",
+    val afterTitle: String = "",
+    val afterArtist: String = "",
+    val progress: Float = 0f,
+    val album: String? = null,
+    /** Fork v12.3.2: live progress — position at publish time,
+     *  duration, and when it was published (elapsed realtime), so
+     *  the widget can advance the bar itself between publishes. */
+    val positionMs: Long = 0L,
+    /** Fork v12.3.12: whether the position is really advancing
+     *  (player.isPlaying), separate from the glyph flag above.
+     *  Extrapolating on playWhenReady made the bar advance during
+     *  resolving/buffering and jump backwards when audio started. */
+    val advancing: Boolean = false,
+    val durationMs: Long = 0L,
+    val publishedAtMs: Long = 0L,
 ) {
     /** Whether there is a track to draw at all. */
     val hasTrack: Boolean get() = mediaId != null
+
+    /** Progress right now, advancing while playing. */
+    fun liveProgress(nowMs: Long = android.os.SystemClock.elapsedRealtime()): Float {
+        if (durationMs <= 0L) return progress
+        val pos = if (advancing && publishedAtMs > 0L) {
+            positionMs + (nowMs - publishedAtMs).coerceAtLeast(0L)
+        } else {
+            positionMs
+        }
+        return (pos.toFloat() / durationMs).coerceIn(0f, 1f)
+    }
 
     companion object {
 
@@ -72,6 +101,16 @@ internal data class MediaWidgetSnapshot(
                 .putBoolean(KEY_LIKED, snapshot.isLiked)
                 .putBoolean(KEY_CAN_LIKE, snapshot.canLike)
                 .putBoolean(KEY_SHUFFLE, snapshot.shuffleEnabled)
+                .putString(KEY_NEXT_TITLE, snapshot.nextTitle)
+                .putString(KEY_NEXT_ARTIST, snapshot.nextArtist)
+                .putString(KEY_AFTER_TITLE, snapshot.afterTitle)
+                .putString(KEY_AFTER_ARTIST, snapshot.afterArtist)
+                .putFloat(KEY_PROGRESS, snapshot.progress)
+                .putLong(KEY_POSITION, snapshot.positionMs)
+                .putBoolean(KEY_ADVANCING, snapshot.advancing)
+                .putLong(KEY_DURATION, snapshot.durationMs)
+                .putLong(KEY_PUBLISHED_AT, snapshot.publishedAtMs)
+                .putString(KEY_ALBUM, snapshot.album)
                 .apply()
         }
 
@@ -91,6 +130,16 @@ internal data class MediaWidgetSnapshot(
                     isLiked = prefs.getBoolean(KEY_LIKED, false),
                     canLike = prefs.getBoolean(KEY_CAN_LIKE, false),
                     shuffleEnabled = prefs.getBoolean(KEY_SHUFFLE, false),
+                    nextTitle = prefs.getString(KEY_NEXT_TITLE, "").orEmpty(),
+                    nextArtist = prefs.getString(KEY_NEXT_ARTIST, "").orEmpty(),
+                    afterTitle = prefs.getString(KEY_AFTER_TITLE, "").orEmpty(),
+                    afterArtist = prefs.getString(KEY_AFTER_ARTIST, "").orEmpty(),
+                    progress = prefs.getFloat(KEY_PROGRESS, 0f),
+                    positionMs = prefs.getLong(KEY_POSITION, 0L),
+                    advancing = prefs.getBoolean(KEY_ADVANCING, false),
+                    durationMs = prefs.getLong(KEY_DURATION, 0L),
+                    publishedAtMs = prefs.getLong(KEY_PUBLISHED_AT, 0L),
+                    album = prefs.getString(KEY_ALBUM, null),
                 )
             }
             return EMPTY
@@ -110,5 +159,15 @@ internal data class MediaWidgetSnapshot(
         private const val KEY_LIKED = "liked"
         private const val KEY_CAN_LIKE = "can_like"
         private const val KEY_SHUFFLE = "shuffle"
+        private const val KEY_NEXT_TITLE = "next_title"
+        private const val KEY_NEXT_ARTIST = "next_artist"
+        private const val KEY_AFTER_TITLE = "after_title"
+        private const val KEY_AFTER_ARTIST = "after_artist"
+        private const val KEY_ALBUM = "album"
+        private const val KEY_PROGRESS = "progress"
+        private const val KEY_POSITION = "position_ms"
+        private const val KEY_ADVANCING = "advancing"
+        private const val KEY_DURATION = "duration_ms"
+        private const val KEY_PUBLISHED_AT = "published_at_ms"
     }
 }

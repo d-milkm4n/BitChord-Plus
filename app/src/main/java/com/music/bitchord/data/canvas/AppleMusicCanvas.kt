@@ -88,6 +88,7 @@ object AppleMusicCanvas {
             val songName = attributes["name"]?.jsonPrimitive?.contentOrNull
             val songArtist = attributes["artistName"]?.jsonPrimitive?.contentOrNull
             val albumName = attributes["albumName"]?.jsonPrimitive?.contentOrNull
+            val durationMs = attributes["durationInMillis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
 
             // Some searches already carry the motion artwork inline, which
             // saves the album round trip entirely.
@@ -98,12 +99,13 @@ object AppleMusicCanvas {
                         primary, alternate, songName, songArtist, albumName,
                         source = CanvasSource.APPLE,
                         portraitUrl = tallUrl(video),
+                        durationMs = durationMs,
                     )
                 }
             }
 
             val albumId = albumId(song) ?: continue
-            fetchAlbum(albumId, bearer, songName, songArtist)?.let { return it }
+            fetchAlbum(albumId, bearer, songName, songArtist, durationMs)?.let { return it }
         }
         return null
     }
@@ -199,14 +201,18 @@ object AppleMusicCanvas {
         val wanted = splitArtists(artist)
         val credited = splitArtists(hitArtist)
         if (wanted.isEmpty() || credited.isEmpty()) return null
-        if (!wanted.all { want -> credited.any { it == want } }) return null
+        // One exact credited artist is identity enough beside the title
+        // (same rule as CanvasArtwork.matches): requiring every wanted
+        // credit dropped hits where Apple omits a feature YouTube lists.
+        if (!wanted.any { want -> credited.any { it == want } }) return null
 
         var score = 10
 
-        val wantTitle = title.normalizeForMatch()
-        val hitTitle = hitName.normalizeForMatch()
+        val wantTitle = title.normalizeTitleForMatch()
+        val hitTitle = hitName.normalizeTitleForMatch()
         score += when {
-            hitTitle == wantTitle -> 15
+            hitTitle == wantTitle ||
+                hitTitle.replace(" ", "") == wantTitle.replace(" ", "") -> 15
             hitTitle.contains(wantTitle) || wantTitle.contains(hitTitle) -> 7
             // Same artist, different song. Apple returns these freely and
             // they are exactly the mismatch that has to be kept out.
@@ -276,6 +282,7 @@ object AppleMusicCanvas {
         bearer: String,
         songTitle: String?,
         songArtist: String?,
+        songDurationMs: Long? = null,
     ): CanvasArtwork? {
         val url = "$AMP/$storefront/albums/$albumId".toHttpUrl().newBuilder()
             .addQueryParameter("extend", "editorialVideo")
@@ -303,6 +310,7 @@ object AppleMusicCanvas {
             album = albumName,
             source = CanvasSource.APPLE,
             portraitUrl = tallUrl(video),
+            durationMs = songDurationMs,
         )
     }
 

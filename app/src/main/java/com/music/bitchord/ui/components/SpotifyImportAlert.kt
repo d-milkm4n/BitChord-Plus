@@ -221,7 +221,18 @@ fun SpotifyImportAlert(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = lang,
+                                // Display only: [lang] itself is the value sent
+                                // to the importer, so it stays as declared.
+                                text = when (lang) {
+                                    "English" -> stringResource(R.string.spotify_import_language_english)
+                                    "Multilingual" ->
+                                        stringResource(R.string.spotify_import_language_multilingual)
+                                    "No Preference" ->
+                                        stringResource(R.string.spotify_import_language_no_preference)
+                                    "Manual / Other" ->
+                                        stringResource(R.string.spotify_import_language_manual)
+                                    else -> lang
+                                },
                                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
                                 color = if (selected) MaterialTheme.colorScheme.onPrimary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -267,7 +278,13 @@ fun SpotifyImportAlert(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = option.label,
+                                    text = stringResource(
+                                        when (option) {
+                                            PlaylistPrivacy.PRIVATE -> R.string.privacy_private
+                                            PlaylistPrivacy.UNLISTED -> R.string.privacy_unlisted
+                                            PlaylistPrivacy.PUBLIC -> R.string.privacy_public
+                                        },
+                                    ),
                                     style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
                                     color = if (selected) MaterialTheme.colorScheme.onPrimary
                                     else MaterialTheme.colorScheme.onSurfaceVariant,

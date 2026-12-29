@@ -2,6 +2,7 @@ package com.music.bitchord.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -188,6 +189,10 @@ fun FloatingBottomBar(
     val container = MaterialTheme.colorScheme.surface
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val useGlass = LocalLiquidGlassEnabled.current && isGlassSupported()
+    // Fork v12.5.2 : no bevel on the nav bar in Material You.
+    val materialYou = LocalUiStyle.current ==
+        com.music.bitchord.data.settings.UiStyle.MATERIAL_YOU
+    val hideNavLabels by AppSettings.hideNavLabels.collectAsStateWithLifecycle()
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     // The glass settle is exactly the motion "reduce animation" promises to
     // drop — snapping both the indicator's travel and the glyph's pop to
@@ -248,10 +253,17 @@ fun FloatingBottomBar(
         lastHapticTab = selectedIndex
     }
 
+    // Fork v12.5.3 : without labels the bar reshapes like
+    // YouTube's — narrower, a touch taller, icons breathing, clear
+    // active pill — instead of the labelled bar with text missing.
+    val barGutter by animateDpAsState(
+        targetValue = if (hideNavLabels) 34.dp else NAV_BAR_GUTTER,
+        animationSpec = if (reduceAnimation) snap() else spring(dampingRatio = 0.72f, stiffness = 320f), label = "barGutter",
+    )
     Box(
         modifier = modifier
             .windowInsetsPadding(floatingBarInsets)
-            .padding(horizontal = NAV_BAR_GUTTER)
+            .padding(horizontal = barGutter)
             .padding(bottom = NAV_BAR_LIFT)
             .fillMaxWidth()
             .clip(pillShape)
@@ -259,7 +271,7 @@ fun FloatingBottomBar(
                 if (reduceDynamicBlur) {
                     Modifier.background(container)
                 } else if (useGlass) {
-                    Modifier.liquidGlass(shape = pillShape)
+                    Modifier.liquidGlass(shape = pillShape, highQuality = true)
                 } else {
                     Modifier.optimizedHazeEffect(
                         state = hazeState,
@@ -267,7 +279,10 @@ fun FloatingBottomBar(
                     )
                 },
             )
-            .border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, pillShape)
+            .then(
+                if (materialYou) Modifier
+                else Modifier.border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, pillShape),
+            )
             .padding(horizontal = PILL_INSET, vertical = PILL_INSET),
     ) {
         if (tabWidthPx > 0f) {
@@ -286,7 +301,7 @@ fun FloatingBottomBar(
                         scaleY = 1f - lag * STRETCH * SQUASH
                     }
                     .clip(pillShape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = if (hideNavLabels) 0.30f else 0.14f)),
             )
         }
 
@@ -335,7 +350,7 @@ fun FloatingBottomBar(
                         },
                     )
                 },
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (hideNavLabels) 14.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // A real glass pill samples whatever artwork is behind it, not the
@@ -344,7 +359,7 @@ fun FloatingBottomBar(
             // color instead and picks pure black or white, same as the tint
             // Echo's floating nav bar uses for its own liquid glass.
             val glassTint = glassContentColor()
-            val adaptiveTint = if (useGlass) glassTint else null
+            val adaptiveTint = if (useGlass) glassSelectedColor() else null
             tabs.forEachIndexed { index, tab ->
                 BottomBarItem(
                     tab = tab,
@@ -354,6 +369,7 @@ fun FloatingBottomBar(
                     unselectedTint = adaptiveTint?.copy(alpha = 0.65f),
                     onClick = { onTabSelected(index) },
                     onActiveTabTap = onActiveTabTap,
+                    hideLabel = hideNavLabels,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -372,6 +388,7 @@ private fun BottomBarItem(
     /** Overrides the theme's primary/onSurfaceVariant tint — see the glass branch above. */
     selectedTint: Color? = null,
     unselectedTint: Color? = null,
+    hideLabel: Boolean = false,
 ) {
     // The same spring the indicator rides, so the glyph arriving and the glass
     // arriving are one movement rather than two that nearly agree.
@@ -406,7 +423,7 @@ private fun BottomBarItem(
                 }
                 onClick()
             }
-            .padding(vertical = TAB_VERTICAL_PADDING),
+            .padding(vertical = if (hideLabel) 13.5.dp else TAB_VERTICAL_PADDING),
     ) {
         Icon(
             imageVector = tab.icon,
@@ -419,13 +436,15 @@ private fun BottomBarItem(
                     scaleY = scale
                 },
         )
-        Spacer(Modifier.height(TAB_ICON_LABEL_GAP))
-        Text(
-            text = tab.label,
+        if (!hideLabel) {
+            Spacer(Modifier.height(TAB_ICON_LABEL_GAP))
+            Text(
+                text = tab.label,
             style = tabLabelStyle(),
             color = tint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

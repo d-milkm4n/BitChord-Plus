@@ -60,6 +60,70 @@ class SongInfoParserTest {
         assertEquals("2.4M", info.comments)
     }
 
+    @Test fun formatsExactReleaseDateAsDayMonthYear() {
+        assertEquals("09/05/25", formatReleaseDate("2025-05-09"))
+        assertEquals("27/07/87", formatReleaseDate("1987-07-27"))
+        assertNull(formatReleaseDate("2025"))
+        assertNull(formatReleaseDate("2025-02-30"))
+        assertNull(formatReleaseDate("not a date"))
+    }
+
+    @Test fun takesSpaceOutOfSuffixedCounts() {
+        val info = SongInfoParser.parse(page("""{"videoPrimaryInfoRenderer":{
+            "likeButtonViewModel":{"toggleButtonViewModel":{"defaultButtonViewModel":
+            {"buttonViewModel":{"title":"439 K"}}}}},
+            "commentsEntryPointHeaderRenderer":{"commentCount":{"simpleText":"2 K"}}}"""), "abcdefghijk")
+        assertEquals("439K", info.likes)
+        assertEquals("2K", info.comments)
+    }
+
+    private fun appleResults(vararg rows: String) =
+        """{"resultCount":${rows.size},"results":[${rows.joinToString(",")}]}"""
+
+    private fun appleTrack(
+        track: String,
+        artist: String,
+        album: String,
+        date: String,
+    ) = """{"wrapperType":"track","kind":"song","trackName":"$track","artistName":"$artist",
+        "collectionName":"$album","releaseDate":"${date}T07:00:00Z"}"""
+
+    @Test fun appleDatePrefersTheAlbumTrackOverSingleAndStrangers() {
+        val body = appleResults(
+            appleTrack("Illegal", "PinkPantheress", "Illegal - Single", "2025-04-11"),
+            appleTrack("Illegal", "Someone Else", "Fancy That", "2025-01-01"),
+            appleTrack("Illegal", "PinkPantheress", "Fancy That", "2025-05-09"),
+            appleTrack("Illegal (Remix)", "PinkPantheress", "Fancy That", "2025-06-01"),
+        )
+        assertEquals(
+            "2025-05-09",
+            AppleReleaseDate.pick(body, "Illegal", listOf("PinkPantheress"), "Fancy That", "2025"),
+        )
+    }
+
+    @Test fun appleDateRefusesYearContradictingTheAlbumYear() {
+        val body = appleResults(
+            appleTrack("Illegal", "PinkPantheress", "Illegal - Single", "2024-12-20"),
+        )
+        assertNull(AppleReleaseDate.pick(body, "Illegal", listOf("PinkPantheress"), "Fancy That", "2025"))
+        // With no year stated by YouTube Music, the earliest match dates it.
+        assertEquals(
+            "2024-12-20",
+            AppleReleaseDate.pick(body, "Illegal", listOf("PinkPantheress"), null, null),
+        )
+    }
+
+    @Test fun appleDateMatchesAcrossFeaturesAndVideoTags() {
+        val body = appleResults(
+            appleTrack("Song (feat. Guest)", "Lead & Guest", "Album", "2023-03-04"),
+        )
+        assertEquals(
+            "2023-03-04",
+            AppleReleaseDate.pick(body, "Song (Official Video)", listOf("Lead"), "Album", "2023"),
+        )
+        assertEquals("Song", AppleReleaseDate.searchTitle("Song (Official Music Video)"))
+    }
+
     @Test fun compactsRawCounts() {
         val sep = java.text.DecimalFormatSymbols.getInstance().decimalSeparator
         assertEquals("0", compactCount("0"))

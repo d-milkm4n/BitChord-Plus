@@ -59,7 +59,7 @@ fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
     // clean; the same-titled-impostor case is guarded where the clip is
     // adopted, by [CanvasArtwork.matches].
     var canvas by remember(song.title, song.artist) { mutableStateOf<CanvasArtwork?>(null) }
-    LaunchedEffect(song.videoId, song.albumName, canvasAllowedNow, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
+    LaunchedEffect(song.videoId, song.title, song.artist, song.albumName, canvasAllowedNow, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
         if (!canvasAllowedNow) {
             canvas = null
             return@LaunchedEffect
@@ -90,7 +90,14 @@ fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
         canvas = PlayerPlatform.host.canvasFor(song) ?: canvas
     }
 
-    return canvas?.takeIf { canvasAllowedNow && (!disableSpotifyCanvas || it.source != CanvasSource.SPOTIFY) }
+    // Final guard: whatever is held must still answer to the song as it
+    // stands now — a credit that loaded late, or a track change the effect
+    // hasn't caught up with, drops the clip back to the still cover.
+    return canvas?.takeIf {
+        canvasAllowedNow &&
+            (!disableSpotifyCanvas || it.source != CanvasSource.SPOTIFY) &&
+            it.matches(song.title, song.artist, song.albumName)
+    }
 }
 
 /**

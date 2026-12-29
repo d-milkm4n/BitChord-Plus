@@ -1,6 +1,10 @@
 package com.music.bitchord.ui.components
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.music.bitchord.ui.player.PlayerSettings
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.ExperimentalHazeApi
@@ -43,13 +47,21 @@ fun Modifier.optimizedHazeEffect(
  *
  * [fill] alone stands in where the blur can't be drawn.
  */
-fun menuFrost(fill: Color, alpha: Float = MENU_FROST_ALPHA): HazeStyle = HazeStyle(
-    backgroundColor = fill,
-    tints = listOf(HazeTint(fill.copy(alpha = alpha))),
-    blurRadius = 24.dp,
-    noiseFactor = 0f,
-    fallbackTint = HazeTint(fill),
-)
+@Composable
+fun menuFrost(fill: Color, alpha: Float = MENU_FROST_ALPHA): HazeStyle {
+    // Fork v7: menus follow the fork's glass sliders. Factory values (opacity
+    // 0.4, blur 8dp) reproduce the old slab exactly: alpha unchanged, 24dp.
+    val opacity by PlayerSettings.glassOpacity.collectAsStateWithLifecycle()
+    val blurDp by PlayerSettings.glassBlurDp.collectAsStateWithLifecycle()
+    val scaledAlpha = (alpha * (opacity / 0.4f)).coerceIn(0.05f, 0.95f)
+    return HazeStyle(
+        backgroundColor = fill,
+        tints = listOf(HazeTint(fill.copy(alpha = scaledAlpha))),
+        blurRadius = (blurDp * 3f).dp,
+        noiseFactor = 0f,
+        fallbackTint = HazeTint(fill),
+    )
+}
 
 /**
  * [menuFrost] blurred live off [state] rather than off a still — for a panel
@@ -73,6 +85,7 @@ fun menuFrost(fill: Color, alpha: Float = MENU_FROST_ALPHA): HazeStyle = HazeSty
  * sources are the backdrops beside those lists.
  */
 @OptIn(ExperimentalHazeApi::class)
+@Composable
 fun Modifier.liveMenuFrost(
     state: HazeState,
     fill: Color,
@@ -83,7 +96,11 @@ fun Modifier.liveMenuFrost(
         canDrawArea = { true }
     }
 
-private const val LIVE_FROST_INPUT_SCALE = 0.10f
+// Fork 1.0.0 (87): same half-resolution quality as the nav bar
+// for every contextual menu, Dani's ask — was a tenth, and what
+// showed through pixelated. Menus are transient, so the cost is
+// paid only while one is up.
+private const val LIVE_FROST_INPUT_SCALE = 0.5f
 
 /** How much of the slab covers the frost on the player's drawers and popups. */
 const val MENU_FROST_ALPHA = 0.80f

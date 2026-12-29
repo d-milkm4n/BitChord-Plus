@@ -40,24 +40,17 @@ object CommunityCanvas {
     fun search(title: String, artist: String, album: String?): CanvasArtwork? {
         val index = manifest().ifEmpty { return null }
 
-        val wantTitle = title.normalizeForMatch()
-        val wantArtist = artist.normalizeForMatch()
-        val wantAlbum = album?.normalizeForMatch()
-
-        // Contributors write titles as they please — "Song" against "Song
-        // (Official Video)" — so this side matches on containment rather than
-        // equality. That is looser than the catalogue providers get, and the
-        // album check is what keeps it honest when we know one.
+        // Fork v9: exact normalised title and every wanted artist credited.
+        // Containment matching here let a same-titled song by someone else
+        // through whenever one credit string happened to contain the other.
         val hit = index.firstOrNull { entry ->
-            val song = entry.song.normalizeForMatch()
-            val credited = entry.artist.normalizeForMatch()
-            val listed = entry.album.normalizeForMatch()
-            val titleOk = song.isNotBlank() &&
-                (wantTitle.contains(song) || song.contains(wantTitle))
-            val artistOk = credited.isNotBlank() &&
-                (wantArtist.contains(credited) || credited.contains(wantArtist))
-            val albumOk = listed.isBlank() || wantAlbum.isNullOrBlank() || listed == wantAlbum
-            titleOk && artistOk && albumOk
+            val listed = entry.album.normalizeTitleForMatch()
+            val titleOk = entry.song.normalizeTitleForMatch() == title.normalizeTitleForMatch()
+            val credited = splitArtists(entry.artist)
+            val artistOk = credited.isNotEmpty() &&
+                splitArtists(artist).any { want -> credited.any { it == want } }
+            // Album is not a veto (v12.5.2): singles live under the album.
+            titleOk && artistOk
         } ?: return null
 
         Log.d(TAG, "manifest hit for '${hit.song}' by '${hit.artist}'")
@@ -77,15 +70,13 @@ object CommunityCanvas {
     fun searchAlbum(album: String, artist: String): CanvasArtwork? {
         val index = manifest().ifEmpty { return null }
 
-        val wantAlbum = album.normalizeForMatch()
-        val wantArtist = artist.normalizeForMatch()
-        if (wantAlbum.isBlank()) return null
+        if (album.normalizeForMatch().isBlank()) return null
 
         val hit = index.firstOrNull { entry ->
-            val listed = entry.album.normalizeForMatch()
-            val credited = entry.artist.normalizeForMatch()
-            listed == wantAlbum && credited.isNotBlank() &&
-                (wantArtist.contains(credited) || credited.contains(wantArtist))
+            val listed = entry.album.normalizeTitleForMatch()
+            val credited = splitArtists(entry.artist)
+            listed == album.normalizeTitleForMatch() && credited.isNotEmpty() &&
+                splitArtists(artist).any { want -> credited.any { it == want } }
         } ?: return null
 
         Log.d(TAG, "manifest hit for album '${hit.album}' by '${hit.artist}'")

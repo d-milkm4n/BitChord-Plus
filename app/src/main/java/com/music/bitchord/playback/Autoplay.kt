@@ -11,8 +11,16 @@ import com.music.bitchord.data.sources.TrackMatcher
 import com.music.bitchord.playback.QueueCoordinator.asQueueEntry
 import kotlinx.coroutines.CancellationException
 
-/** Most AutoPlay-suggested tracks kept queued ahead of the current one at once. */
-const val MAX_QUEUED_AUTOPLAY = 10
+/**
+ * Most AutoPlay-suggested tracks kept queued ahead of the current one at once.
+ * Fork v7: 60, so the queue reads as endless when scrolled (fork found it cut
+ * at 10). Batches chain seeding from the queue tail to reach it; the list is
+ * lazy and 60 lightweight items cost nothing measurable.
+ */
+const val MAX_QUEUED_AUTOPLAY = 60
+
+/** The party server's queue keeps the old cap; its upcoming limit is not ours. */
+const val MAX_QUEUED_PARTY_AUTOPLAY = 10
 
 /**
  * Whether AutoPlay is on for the music this device is playing.

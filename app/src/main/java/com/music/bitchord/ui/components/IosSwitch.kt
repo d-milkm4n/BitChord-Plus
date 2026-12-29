@@ -12,6 +12,15 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.UiStyle
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +98,49 @@ fun IosSwitch(
         label = "iosSwitchTrack",
     )
     val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
+
+    // Fork: with Material You on, settings switches are the Material
+    // You switch — M3 shape, dynamic colour, check/close thumb icons.
+    // Liquid Glass keeps the iOS switch below.
+    val uiStyle by AppSettings.uiStyle.collectAsStateWithLifecycle()
+    if (uiStyle == UiStyle.MATERIAL_YOU) {
+        val haptics = rememberHaptics()
+        var settled by remember { mutableStateOf(false) }
+        LaunchedEffect(checked) {
+            if (settled) haptics.play(if (checked) Haptic.ToggleOn else Haptic.ToggleOff)
+            settled = true
+        }
+        // Fork v12.3.8, against his system settings: identical to the
+        // system switch. The defaults left the tick dark on the dark
+        // thumb; the system paints it in the primary colour - blue on
+        // his phone - inside the onPrimary thumb, on a primary track.
+        // Off: outlined track, outline thumb, dark close.
+        val scheme = MaterialTheme.colorScheme
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = modifier,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = scheme.primary,
+                checkedThumbColor = scheme.onPrimary,
+                checkedIconColor = scheme.primary,
+                checkedBorderColor = scheme.primary,
+                uncheckedTrackColor = scheme.surfaceContainerHighest,
+                uncheckedThumbColor = scheme.outline,
+                uncheckedIconColor = scheme.surfaceContainerHighest,
+                uncheckedBorderColor = scheme.outline,
+            ),
+            thumbContent = {
+                Icon(
+                    imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                )
+            },
+        )
+        return
+    }
 
     val haptics = rememberHaptics()
     // Skips the first run, so a switch scrolling into view stays quiet.

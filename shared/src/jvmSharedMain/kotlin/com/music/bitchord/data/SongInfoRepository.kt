@@ -14,9 +14,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import org.jsoup.Jsoup
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 data class SongCredit(val role: String, val names: List<String>) {
     val text: String get() = names.joinToString(", ")
@@ -54,6 +57,15 @@ fun compactCount(raw: String): String {
     return if (tenth == 0L) "$whole$suffix" else "$whole$separator$tenth$suffix"
 }
 
+/**
+ * An exact release date as the song info shows it: dd/MM/yy ("09/05/25").
+ * Anything that is not a real ISO calendar date — a bare year included —
+ * returns null, so the caller falls back to the year it already has.
+ */
+fun formatReleaseDate(isoDate: String): String? =
+    runCatching { LocalDate.parse(isoDate.trim()) }.getOrNull()
+        ?.format(DateTimeFormatter.ofPattern("dd/MM/yy", Locale.ROOT))
+
 /** Loaded only when requested. Counts belong to this exact upload, never a search match. */
 object SongInfoRepository {
     private val client = HttpClient(OkHttp) {
@@ -82,6 +94,24 @@ object SongInfoRepository {
             }
         }
         val credits = async { attempt { fetchCredits(song.videoId) }.getOrDefault(emptyList()) }
+        // Asked in parallel, used only if the upload's own description states
+        // no exact date: an official video's description never does, so
+        // without this those songs only ever showed the album's year. A short
+        // timeout of its own, so a slow answer there never holds the dialog.
+        val appleSearch = async {
+            if (song.title.isBlank() || song.artist.isBlank()) return@async null
+            attempt {
+                withTimeoutOrNull(6_000) {
+                    val response = client.get("https://itunes.apple.com/search") {
+                        parameter("term", "${song.artist} ${AppleReleaseDate.searchTitle(song.title)}")
+                        parameter("entity", "song")
+                        parameter("limit", "25")
+                    }
+                    check(response.status.value == 200)
+                    response.bodyAsText()
+                }
+            }.getOrNull()
+        }
         var album = song.albumName
         var year: String? = null
         val release = attempt {
@@ -98,9 +128,22 @@ object SongInfoRepository {
         }
         val stat = statistics.await().getOrNull()
         val ytmCredits = credits.await()
+        // The description's own date wins; Apple's is the fallback, matched
+        // strictly (see AppleReleaseDate) and never against the album year.
+        val exactDate = stat?.releaseDate ?: appleSearch.await()?.let { body ->
+            AppleReleaseDate.pick(
+                body = body,
+                title = song.title,
+                artists = listOf(song.artist) + song.artists.map { it.name },
+                album = album,
+                year = year,
+            )
+        }
+        if (stat?.releaseDate != null) appleSearch.cancel()
         (stat ?: SongInfo(failed = true)).copy(
             album = album,
             releaseYear = year,
+            releaseDate = exactDate,
             credits = ytmCredits.ifEmpty { stat?.credits.orEmpty() },
         ).let { it.copy(failed = it.failed || release.isFailure) }
     }
@@ -340,7 +383,14 @@ internal object SongInfoParser {
 
     private fun JsonObject.obj(key: String) = this[key] as? JsonObject ?: JsonObject(emptyMap())
     private fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
+    /**
+     * A count as YouTube writes it, with the space it puts before a K/M/B
+     * suffix taken out ("439 K" → "439K"): the views beside it are compacted
+     * without one, and the two forms in one list read as a glitch. The space
+     * is also where a narrow row would wrap the number in half.
+     */
     private fun String.withCount(): String? = takeIf { it.any(Char::isDigit) }
+        ?.replace(Regex("(\\d)\\s+([KMB])\\b"), "$1$2")
     private fun JsonElement.text(): String? = (this as? JsonObject)?.let {
         it.str("simpleText") ?: (it["runs"] as? JsonArray)?.joinToString("") { run ->
             (run as? JsonObject)?.str("text").orEmpty()
@@ -351,4 +401,90 @@ internal object SongInfoParser {
         is JsonArray -> flatMap { it.find(key) }
         else -> emptyList()
     }
+}
+
+/**
+ * The exact release date Apple Music's catalogue states for a track, from an
+ * iTunes search answer — the fallback for uploads whose own description
+ * states none (an official video's never does).
+ *
+ * A search result is not an identity, so a date is taken only from a track
+ * whose title and artist both match the song's (features and "(Official
+ * Video)" tags aside; a remix, a live cut or a re-recording is a different
+ * title and never matches). Among matches the album the song belongs to wins,
+ * so an earlier single or a later compilation does not date the album track;
+ * failing that, the earliest match does. A date whose year contradicts the
+ * album year YouTube Music states is refused outright — showing the year
+ * alone is better than showing another release's day.
+ */
+internal object AppleReleaseDate {
+
+    /** The title as a catalogue search wants it, video tags taken off. */
+    fun searchTitle(title: String): String = title
+        .replace(VIDEO_TAG, "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    fun pick(body: String, title: String, artists: List<String>, album: String?, year: String?): String? {
+        val results = runCatching {
+            (Json.parseToJsonElement(body) as? JsonObject)?.get("results") as? JsonArray
+        }.getOrNull() ?: return null
+        val wantedTitle = trackKey(title).takeIf { it.isNotEmpty() } ?: return null
+        val wantedArtists = artists.map { AppleCatalogue.matchKey(it) }.filter { it.isNotEmpty() }.toSet()
+        if (wantedArtists.isEmpty()) return null
+        val wantedAlbum = album?.let(AppleCatalogue::titleKey)
+        val wantedYear = year?.toIntOrNull()
+
+        data class Match(val date: LocalDate, val onAlbum: Boolean)
+
+        val matches = results.mapNotNull { it as? JsonObject }
+            .filter { it.str("wrapperType") == "track" || it.str("kind") == "song" }
+            .filter { trackKey(it.str("trackName").orEmpty()) == wantedTitle }
+            .filter { artistMatches(it.str("artistName").orEmpty(), wantedArtists) }
+            .mapNotNull { row ->
+                val date = row.str("releaseDate")?.take(10)
+                    ?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@mapNotNull null
+                Match(
+                    date = date,
+                    onAlbum = wantedAlbum != null &&
+                        row.str("collectionName")?.let(AppleCatalogue::titleKey) == wantedAlbum,
+                )
+            }
+            .filter { wantedYear == null || it.date.year == wantedYear }
+        val pool = matches.filter { it.onAlbum }.ifEmpty { matches }
+        return pool.minOfOrNull { it.date }?.toString()
+    }
+
+    /**
+     * A title reduced to the recording it names: features come off (the two
+     * services credit them in different places), video tags come off, and
+     * everything else — "(Remix)", "(Live)", "(Taylor's Version)" — stays,
+     * because those are other recordings with other dates.
+     */
+    private fun trackKey(title: String): String {
+        var t = searchTitle(title)
+        t = t.replace(Regex("(?i)\\s*[\\(\\[][^)\\]]*\\b(?:feat\\.?|ft\\.?|featuring)\\b[^)\\]]*[\\)\\]]"), "")
+        t = t.replace(Regex("(?i)\\s+(?:feat\\.?|ft\\.?|featuring)\\b.*$"), "")
+        return AppleCatalogue.matchKey(
+            t.removeSuffix(" - Single").removeSuffix(" - EP"),
+        )
+    }
+
+    private val VIDEO_TAG = Regex(
+        "(?i)\\s*[\\(\\[]\\s*(?:official\\s+)?(?:music\\s+)?(?:video|audio|lyric\\s+video|lyrics|visualizer|mv|hd|4k)\\s*[\\)\\]]",
+    )
+
+    /**
+     * Whether Apple's artist credit names one of [wanted]: the whole credit
+     * ("A & B" against YouTube's "A, B", which reduce to the same key) or any
+     * one name in it, for a feature Apple credits as an artist and YouTube
+     * does not.
+     */
+    private fun artistMatches(credit: String, wanted: Set<String>): Boolean {
+        if (AppleCatalogue.matchKey(credit) in wanted) return true
+        return credit.split(Regex("(?i)\\s*(?:&|,|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bfeaturing\\b|\\bx\\b)\\s*"))
+            .any { AppleCatalogue.matchKey(it) in wanted }
+    }
+
+    private fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
 }

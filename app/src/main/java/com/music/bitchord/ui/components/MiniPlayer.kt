@@ -372,6 +372,11 @@ fun MiniPlayer(
     autoMixArtwork: (@Composable (String?, Modifier) -> Unit)? = null,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    // Fork v12.5.2 : whole pill tinted with the song colour.
+    val songTint by AppSettings.miniPlayerSongTint.collectAsStateWithLifecycle()
+    val palette = if (songTint) {
+        com.music.bitchord.ui.theme.rememberArtworkPalette(song.thumbnailUrl)
+    } else null
     val haptics = rememberHaptics()
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     val nextMotion = rememberPlayerSkipMotion(active = animationsActive, reduceMotion = reduceAnimation)
@@ -413,7 +418,17 @@ fun MiniPlayer(
                     )
                 },
             )
-            .border(0.5.dp, Color.White.copy(alpha = 0.10f), shape)
+            .then(
+                if (palette != null) Modifier.background(
+                    palette.accent.copy(alpha = 0.38f), shape,
+                ) else Modifier,
+            )
+            .then(
+                if (LocalUiStyle.current ==
+                    com.music.bitchord.data.settings.UiStyle.MATERIAL_YOU
+                ) Modifier
+                else Modifier.border(0.5.dp, Color.White.copy(alpha = 0.10f), shape),
+            )
             // Deliberately silent: the whole bar is the target, so it catches
             // stray taps meant for the page behind it, and the sheet rising is
             // its own confirmation. The glyphs on it still buzz.

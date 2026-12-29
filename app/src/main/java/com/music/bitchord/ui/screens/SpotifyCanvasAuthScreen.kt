@@ -37,11 +37,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.R
+import com.music.bitchord.auth.clearSpotifyWebSession
+import org.jetbrains.compose.resources.painterResource
+import com.music.bitchord.sharedui.resources.Res
+import com.music.bitchord.sharedui.resources.spotify_logo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SpotifyCanvasAuthScreen(
-    onNavigateUp: () -> Unit
+    onNavigateUp: () -> Unit,
+    onOpenLogin: () -> Unit,
 ) {
     val currentToken by AppSettings.spotifySpdcToken.collectAsStateWithLifecycle()
     val disableSpotify by AppSettings.disableSpotifyCanvas.collectAsStateWithLifecycle()
@@ -77,6 +82,25 @@ fun SpotifyCanvasAuthScreen(
                 text = stringResource(R.string.spotify_canvas_setup_description),
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(bottom = 16.dp)
+            )
+
+            // Signing in is the easy way to hand over the session Canvas
+            // needs; pasting the cookie by hand stays below as the manual
+            // alternative. The login itself is hosted by MainActivity as a
+            // root overlay (see SpotifyLoginScreen), and the cookie it
+            // captures lands in the same encrypted store the manual field
+            // writes to, so Canvas picks it up with no further step.
+            SpotifyCanvasSignInRow(
+                connected = currentToken.isNotBlank(),
+                onClick = {
+                    // Already connected, the row means "switch account":
+                    // forget the WebView's own session first, or the login
+                    // page would sign straight back in as the same account.
+                    // The stored cookie is untouched until a new login
+                    // replaces it, so cancelling keeps Canvas working.
+                    if (currentToken.isNotBlank()) clearSpotifyWebSession()
+                    onOpenLogin()
+                },
             )
 
             SpotifyCanvasSettingToggle(
@@ -129,6 +153,60 @@ fun SpotifyCanvasAuthScreen(
                 Text(stringResource(R.string.save))
             }
         }
+    }
+}
+
+/**
+ * The sign-in row, laid out exactly like the toggle rows below it — same
+ * glyph size and gap, same title and subtitle styles — with a chevron where
+ * they carry their switch, as on every other settings row that opens a page.
+ */
+@Composable
+private fun SpotifyCanvasSignInRow(
+    connected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(Res.drawable.spotify_logo),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.size(ICON_SIZE),
+        )
+        Spacer(Modifier.width(ICON_GAP))
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 16.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.spotify_sign_in),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = stringResource(
+                    if (connected) {
+                        R.string.spotify_canvas_sign_in_connected_subtitle
+                    } else {
+                        R.string.spotify_canvas_sign_in_subtitle
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(
+            imageVector = SfIcons.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

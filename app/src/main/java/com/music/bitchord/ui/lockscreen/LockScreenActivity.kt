@@ -30,6 +30,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.settings.LockScreenStyle
+import com.music.bitchord.data.settings.MaterialYouColors
 import com.music.bitchord.ui.theme.BitChordTheme
 
 /**
@@ -109,13 +111,24 @@ class LockScreenActivity : ComponentActivity() {
             val enabled by AppSettings.lockScreenPlayer.collectAsStateWithLifecycle()
             val keepAwake by AppSettings.lockScreenKeepAwake.collectAsStateWithLifecycle()
             val quickActions by AppSettings.lockScreenQuickActions.collectAsStateWithLifecycle()
+            val lockStyle by AppSettings.lockScreenStyle.collectAsStateWithLifecycle()
             LaunchedEffect(enabled) { if (!enabled) finishQuietly() }
             DisposableEffect(keepAwake) {
                 if (keepAwake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             }
             BackHandler { dismissToSystemLockScreen() }
-            BitChordTheme(darkTheme = true, font = appFont) {
+            // Fork v9: Material You lock style runs the system's dynamic
+            // dark scheme; liquid glass keeps the v8 fixed scheme exactly.
+            BitChordTheme(
+                darkTheme = true,
+                font = appFont,
+                materialYou = if (lockStyle == LockScreenStyle.MATERIAL_YOU) {
+                    MaterialYouColors.FULL
+                } else {
+                    MaterialYouColors.OFF
+                },
+            ) {
                 LockScreenPlayer(
                     unlockCancels = unlockCancels,
                     onUnlock = ::requestUnlock,
@@ -124,6 +137,7 @@ class LockScreenActivity : ComponentActivity() {
                     torchOn = torchOn,
                     onToggleTorch = ::toggleTorch,
                     onOpenApp = ::openApp,
+                    onOpenExternal = ::openExternal,
                 )
             }
         }
@@ -175,6 +189,16 @@ class LockScreenActivity : ComponentActivity() {
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             ?: return
         requestUnlock(then = { runCatching { startActivity(launch) } })
+    }
+
+    /**
+     * Fork v12.5.3 : Now Playing / a custom app from a lock slot.
+     * Starting them straight from this showWhenLocked window put them
+     * behind the keyguard — the button looked dead. Unlock first, the
+     * same route the BitChord button takes, then start.
+     */
+    private fun openExternal(intent: Intent) {
+        requestUnlock(then = { runCatching { startActivity(intent) } })
     }
 
     private fun requestUnlock(then: (() -> Unit)?) {

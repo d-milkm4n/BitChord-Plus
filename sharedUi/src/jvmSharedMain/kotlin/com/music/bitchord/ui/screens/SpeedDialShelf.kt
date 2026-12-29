@@ -31,6 +31,9 @@ import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.music.bitchord.data.model.CARD_ART_PX
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.ShelfItem
@@ -111,6 +114,7 @@ private fun speedDialTileSize(available: Dp): Dp {
  */
 @Composable
 internal fun SpeedDialShelf(
+    onTitleClick: (() -> Unit)? = null,
     shelf: HomeShelf,
     /** The heading, "Speed dial" in the app's language; [shelf] is still titled as YouTube sent it. */
     title: String,
@@ -120,7 +124,7 @@ internal fun SpeedDialShelf(
     isPlaying: Boolean,
 ) {
     Column(Modifier.padding(bottom = 26.dp)) {
-        SectionHeader(title, large = true)
+        SectionHeader(title, onShowAll = onTitleClick, large = true, showChevron = false)
         val isCurrentItem = shelf.items.playingItemMatcher(currentSong)
         val columns = remember(shelf.items) { shelf.items.chunked(SPEED_DIAL_ROWS) }
         BoxWithConstraints {
@@ -195,8 +199,14 @@ private fun SpeedDialTile(
             .longPressMenuClickable(onClick = onClick, onLongClick = onLongPress)
             .contextClick(onLongPress),
     ) {
+        val context = LocalPlatformContext.current
+        val artUrl = item.thumbnailUrl.artworkAt(CARD_ART_PX)
         AsyncImage(
-            model = item.thumbnailUrl.artworkAt(CARD_ART_PX),
+            // Fork v11: no loader crossfade in a scrolling grid (see
+            // HomeScreen's rememberListArtwork).
+            model = remember(artUrl) {
+                ImageRequest.Builder(context).data(artUrl).size(CARD_ART_PX).crossfade(false).build()
+            },
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),

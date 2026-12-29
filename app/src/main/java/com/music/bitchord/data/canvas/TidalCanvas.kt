@@ -82,6 +82,8 @@ object TidalCanvas {
                 title = trackTitle,
                 artist = artists.joinToString(", ").ifBlank { null },
                 album = albumObj["title"]?.jsonPrimitive?.contentOrNull,
+                durationMs = track["duration"]?.jsonPrimitive?.contentOrNull
+                    ?.toLongOrNull()?.times(1000),
             )
         }
         return null
@@ -141,7 +143,7 @@ object TidalCanvas {
         wantName: String,
         wantArtist: String,
     ): Boolean {
-        if (gotName.normalizeForMatch() != wantName.normalizeForMatch()) return false
+        if (gotName.normalizeTitleForMatch() != wantName.normalizeTitleForMatch()) return false
         val wanted = splitArtists(wantArtist)
         val credited = gotArtists.map { it.normalizeForMatch() }.filter { it.isNotBlank() }
         if (wanted.isEmpty() || credited.isEmpty()) return false

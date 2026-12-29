@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +62,8 @@ fun SearchField(
     focusRequester: FocusRequester = remember { FocusRequester() },
     /** What the empty field says it is for — the one part that changes per screen. */
     placeholder: String = stringResource(Res.string.search_hint),
+    /** Fork v12.1: minimalist voice-search mic, shown when set. */
+    onVoiceSearch: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -134,6 +137,18 @@ fun SearchField(
         }
         // Emptying the field is also how the recent searches are got back to,
         // so it needs to be one tap rather than a held backspace.
+        if (onVoiceSearch != null) {
+            Icon(
+                Icons.Rounded.Mic,
+                contentDescription = stringResource(Res.string.voice_search),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onVoiceSearch)
+                    .padding(6.dp),
+            )
+        }
         if (query.isNotEmpty()) {
             Box(
                 modifier = Modifier

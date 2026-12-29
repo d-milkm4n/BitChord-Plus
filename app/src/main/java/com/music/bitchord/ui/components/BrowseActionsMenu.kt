@@ -3,7 +3,24 @@ package com.music.bitchord.ui.components
 import com.music.bitchord.ui.icons.SfIcons
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -155,6 +172,8 @@ fun BrowseActionsMenu(
     var renaming by remember { mutableStateOf(startRenaming) }
     var confirmingDelete by remember { mutableStateOf(false) }
     var confirmingDeleteDownload by remember { mutableStateOf(false) }
+    var showingAlbumInfo by remember { mutableStateOf(false) }
+    if (showingAlbumInfo) AlbumInfoDialog(target) { showingAlbumInfo = false }
 
     val playlist = target.playlist
     if (renaming && playlist != null && onRename != null) {
@@ -254,6 +273,11 @@ fun BrowseActionsMenu(
             onShare?.let {
                 ActionRow(SfIcons.Share, stringResource(R.string.share), onClick = it)
             }
+            if (target.type == BrowseType.ALBUM) {
+                ActionRow(SfIcons.Info, stringResource(R.string.album_info)) {
+                    showingAlbumInfo = true
+                }
+            }
             onTogglePin?.let {
                 ActionRow(
                     SfIcons.Pin,
@@ -309,4 +333,91 @@ private fun BrowseType.localizedOpenLabel(): String = when (this) {
     BrowseType.ARTIST -> stringResource(R.string.open_artist)
     BrowseType.PLAYLIST -> stringResource(R.string.open_playlist)
     BrowseType.OTHER -> stringResource(R.string.open)
+}
+
+/** Album info, exactly the song-info card's shape: title, hairlines, rows, Done. */
+@androidx.compose.runtime.Composable
+private fun AlbumInfoDialog(target: BrowseTarget, onDismiss: () -> Unit) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val year = Regex("""\b(19|20)\d{2}\b""").find(target.subtitle)?.value
+    val artist = albumArtistFromSubtitle(target.subtitle)
+    val rows = listOfNotNull(
+        artist.takeIf { it.isNotBlank() }?.let { "artist" to it },
+        target.songs.size.takeIf { it > 0 }?.let { "tracks" to it.toString() },
+        year?.let { "year" to it },
+    )
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier
+                .width(ALERT_WIDTH)
+                .clip(RoundedCornerShape(ALERT_CORNER))
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = (0.92f * (com.music.bitchord.data.settings.AppSettings.glassOpacity.collectAsStateWithLifecycle().value / 0.4f)).coerceIn(0.18f, 0.97f)))
+                .border(0.5.dp, onSurface.copy(alpha = 0.18f), RoundedCornerShape(ALERT_CORNER)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 19.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = stringResource(R.string.album_info),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
+                    color = onSurface, textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = target.title,
+                    modifier = Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                    color = onSurface, textAlign = TextAlign.Center,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            AlertRule()
+            rows.forEachIndexed { index, (kind, value) ->
+                if (index > 0) AlertRule(Modifier.padding(start = 16.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        // «Artista», capital first like the other
+                        // row labels: R.string.artist is lowercase
+                        // for mid-sentence use elsewhere.
+                        text = stringResource(
+                            when (kind) {
+                                "artist" -> R.string.artist
+                                "tracks" -> R.string.songs
+                                else -> R.string.song_info_release_date
+                            },
+                        ).replaceFirstChar { it.uppercase() },
+                        color = onSurface.copy(alpha = 0.6f), fontSize = 15.sp,
+                    )
+                    Text(text = value, color = onSurface, fontSize = 15.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            }
+            AlertRule()
+            AlertAction(label = stringResource(R.string.done), emphasised = true, onClick = onDismiss)
+        }
+    }
+}
+
+/**
+ * The artist alone out of a release subtitle, which arrives glued
+ * («Álbum • Zara Larsson • 2025»): release type and year dropped,
+ * the credit kept. Album info and the album story card both read it.
+ */
+internal fun albumArtistFromSubtitle(subtitle: String): String {
+    val year = Regex("""\b(19|20)\d{2}\b""").find(subtitle)?.value
+    return subtitle
+        .split('•', '·')
+        .map { it.trim() }
+        .filter { part ->
+            part.isNotBlank() && part != year &&
+                part.lowercase() !in setOf(
+                    "album", "álbum", "single", "sencillo", "ep",
+                    "playlist", "lista de reproducción",
+                )
+        }
+        .joinToString(", ")
 }

@@ -12,4 +12,15 @@
             android:fillColor="#FFFFFFFF"
             android:pathData="M142.673,587.458C156.137,564.68 185.634,557.171 208.339,570.696H208.363C373.538,668.803 646.056,677.824 803.759,629.96C829.083,622.28 855.863,636.576 863.537,661.9C871.211,687.236 856.927,713.999 831.585,721.698C650.553,776.654 349.61,766.036 159.441,653.143C136.614,639.624 129.148,610.206 142.673,587.458ZM213.749,425.386C225.316,406.567 249.917,400.631 268.705,412.198C406.463,496.89 616.454,521.412 779.396,471.951C800.527,465.569 822.846,477.478 829.26,498.574C835.624,519.705 823.709,541.982 802.614,548.408C616.491,604.882 385.105,577.526 226.906,480.312C208.118,468.745 202.183,444.15 213.749,425.386ZM276.478,285.823C285.657,270.768 305.363,265.994 320.418,275.235C440.747,348.734 592.225,365.381 770.619,324.622C787.81,320.706 804.946,331.476 808.862,348.673C812.797,365.87 802.069,383.005 784.836,386.922C589.612,431.542 422.154,412.32 287.064,329.763C272.01,320.522 267.237,300.877 276.478,285.823Z"/>
     </group>
+    <!-- Fork v10: the approved BitChord + mark — a small translucent-white
+         superscript + at top right, long thin arms, semi-rounded corners
+         (alpha 150/255). Mapped from the fork's 1024px reference (centre
+         79%/21%, semi-length 53, semi-thickness 14, corner radius 7) into
+         the adaptive icon's visible 72dp circle: centre (710,314),
+         semi-length 35, semi-thickness 9, radius 5 in this 1024 viewport.
+         The whole + sits inside the round mask, so no mask clips it and
+         the round rendering matches the reference. -->
+    <path
+        android:fillColor="#96FFFFFF"
+        android:pathData="M706,279h8q5,0 5,5v21h21q5,0 5,5v8q0,5 -5,5h-21v21q0,5 -5,5h-8q-5,0 -5,-5v-21h-21q-5,0 -5,-5v-8q0,-5 5,-5h21v-21q0,-5 5,-5z"/>
 </vector>

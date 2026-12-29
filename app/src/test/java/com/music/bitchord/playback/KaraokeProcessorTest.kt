@@ -2,7 +2,7 @@ package com.music.bitchord.playback
 
 import androidx.media3.common.C
 import com.music.bitchord.playback.audio.AudioBlock
-import com.music.bitchord.playback.karaoke.StemCut
+import com.music.bitchord.playback.karaoke.StemPcm
 import com.music.bitchord.playback.karaoke.StemSeparator
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -44,39 +44,85 @@ class KaraokeProcessorTest {
         assertEquals(0L, karaoke.latencyUs)
     }
 
-    @Test
-    fun `on without masks is the input exactly, a fixed latency later`() {
-        val karaoke = KaraokeProcessor().apply { configure(rate, 2); enabled = true; levels = silenced() }
-        val out = karaoke.feed(20)
-        val expected = input(20)
-        for (i in StemCut.LATENCY * 2 until out.size) assertEquals(expected[i - StemCut.LATENCY * 2], out[i], 0f)
-        assertEquals(StemCut.LATENCY * 1_000_000L / rate, karaoke.latencyUs)
+    /** A source with no windows computed: every stem frame invalid, no shares. */
+    private fun emptySource() = object : KaraokeMaskSource {
+        override fun sharesAt(trackSample: Long, sampleRate: Int, channel: Int, into: FloatArray) = false
     }
 
     @Test
-    fun `asks the current track's masks by track sample`() {
-        val asked = mutableListOf<Long>()
+    fun `on at full levels without stems is the input exactly, a fixed latency later`() {
         val karaoke = KaraokeProcessor().apply {
-            configure(rate, 2)
-            enabled = true
-            levels = silenced()
-            setSources(current = { sample, sampleRate, _, _ -> asked += sample; assertEquals(rate, sampleRate); false }, upcoming = null)
+            configure(rate, 2); enabled = true; setSources(emptySource(), null)
+        }
+        val out = karaoke.feed(20)
+        val expected = input(20)
+        for (i in KaraokeProcessor.LATENCY * 2 until out.size) {
+            assertEquals(expected[i - KaraokeProcessor.LATENCY * 2], out[i], 0f)
+        }
+        assertEquals(KaraokeProcessor.LATENCY * 1_000_000L / rate, karaoke.latencyUs)
+    }
+
+    @Test
+    fun `a gap with no computed window fades to silence, never the uncut original`() {
+        // Fork v6: no masking fallback on the stem engine, so an unprepared
+        // stretch (seek, drained buffer) is brief silence, not the full song
+        // leaking through the sliders.
+        val karaoke = KaraokeProcessor().apply {
+            configure(rate, 2); enabled = true; levels = silenced(); setSources(emptySource(), null)
+        }
+        val out = karaoke.feed(20)
+        val tail = out.copyOfRange(out.size / 2, out.size)
+        assertTrue(tail.maxOf { kotlin.math.abs(it) } < 1e-4f)
+    }
+
+    @Test
+    fun `asks the current track's stems by track sample`() {
+        val asked = mutableListOf<Long>()
+        val source = object : KaraokeMaskSource {
+            override fun sharesAt(trackSample: Long, sampleRate: Int, channel: Int, into: FloatArray) = false
+            override fun stemsBlock(
+                startTrackSample: Long,
+                sampleRate: Int,
+                frames: Int,
+                into: FloatArray,
+                valid: BooleanArray,
+            ) {
+                asked += startTrackSample
+                assertEquals(rate, sampleRate)
+                valid.fill(false, 0, frames)
+            }
+        }
+        val karaoke = KaraokeProcessor().apply {
+            configure(rate, 2); enabled = true; levels = silenced(); setSources(source, null)
         }
         karaoke.feed(10, startUs = 2_000_000)
         assertTrue(asked.isNotEmpty())
-        // The first frame is centred half a window before the first full hop's end.
-        assertEquals(2L * rate + StemCut.HOP - StemCut.FFT / 2, asked.first())
+        // The first output frame is the track sample one latency before the block.
+        assertEquals(2L * rate - KaraokeProcessor.LATENCY, asked.first())
     }
 
     @Test
-    fun `moves to the next track's masks at a gapless boundary, and back on the service's word`() {
+    fun `moves to the next track's stems at a gapless boundary`() {
         var current = 0
         var upcoming = 0
+        fun counting(onAsk: () -> Unit) = object : KaraokeMaskSource {
+            override fun sharesAt(trackSample: Long, sampleRate: Int, channel: Int, into: FloatArray) = false
+            override fun stemsBlock(
+                startTrackSample: Long,
+                sampleRate: Int,
+                frames: Int,
+                into: FloatArray,
+                valid: BooleanArray,
+            ) {
+                onAsk()
+                valid.fill(false, 0, frames)
+            }
+        }
         val karaoke = KaraokeProcessor().apply {
             configure(rate, 2)
             enabled = true
             levels = silenced()
-            setSources(current = { _, _, _, _ -> current++; false }, upcoming = { _, _, _, _ -> upcoming++; false })
+            setSources(counting { current++ }, counting { upcoming++ })
         }
         karaoke.feed(10)
         karaoke.onStreamBoundary()
@@ -87,22 +133,59 @@ class KaraokeProcessorTest {
     }
 
     @Test
-    fun `stems turned all the way down silence the audio, and mono is left alone`() {
+    fun `real stems mix by slider level, and mono is left alone`() {
+        // Bass stem at a constant 0.5, everything else silent; bass slider up,
+        // the rest down. The mix must settle on 0.5 (shelf bypassed at bass 1).
+        val source = object : KaraokeMaskSource {
+            override fun sharesAt(trackSample: Long, sampleRate: Int, channel: Int, into: FloatArray) = false
+            override fun stemsBlock(
+                startTrackSample: Long,
+                sampleRate: Int,
+                frames: Int,
+                into: FloatArray,
+                valid: BooleanArray,
+            ) {
+                into.fill(0f, 0, frames * StemPcm.STRIDE)
+                for (i in 0 until frames) {
+                    into[i * StemPcm.STRIDE + StemSeparator.BASS * 2] = 0.5f
+                    into[i * StemPcm.STRIDE + StemSeparator.BASS * 2 + 1] = 0.5f
+                }
+                valid.fill(true, 0, frames)
+            }
+        }
+        val levels = silenced().also { it[StemSeparator.BASS] = 1f }
         val karaoke = KaraokeProcessor().apply {
-            configure(rate, 2)
-            enabled = true
-            levels = silenced()
-            setSources(current = { _, _, _, into -> into.fill(1f); true }, upcoming = null)
+            configure(rate, 2); enabled = true; this.levels = levels; setSources(source, null)
         }
         val out = karaoke.feed(40)
         val tail = out.copyOfRange(out.size / 2, out.size)
-        assertTrue(tail.maxOf { kotlin.math.abs(it) } < 1e-4f)
+        assertTrue(tail.all { kotlin.math.abs(it - 0.5f) < 0.01f })
 
         val mono = KaraokeProcessor().apply { configure(rate, 1); enabled = true }
         val block = AudioBlock(channelCount = 1, capacityFrames = 100).apply { reset(100); samples.fill(0.5f) }
         mono.process(block)
         assertTrue(block.samples.take(100).all { it == 0.5f })
         assertEquals(0L, mono.latencyUs)
+    }
+
+    @Test
+    fun `masking fallback silences with shares, for hardware without stems`() {
+        val source = object : KaraokeMaskSource {
+            override fun sharesAt(trackSample: Long, sampleRate: Int, channel: Int, into: FloatArray): Boolean {
+                into.fill(1f)
+                return true
+            }
+        }
+        val karaoke = KaraokeProcessor().apply {
+            configure(rate, 2)
+            enabled = true
+            maskingFallback = true
+            levels = silenced()
+            setSources(source, null)
+        }
+        val out = karaoke.feed(40)
+        val tail = out.copyOfRange(out.size / 2, out.size)
+        assertTrue(tail.maxOf { kotlin.math.abs(it) } < 1e-4f)
     }
 
     @Test

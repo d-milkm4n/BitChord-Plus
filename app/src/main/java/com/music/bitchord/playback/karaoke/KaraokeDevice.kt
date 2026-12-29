@@ -72,8 +72,17 @@ object KaraokeDevice {
     private var bestSpeed: Double? = null
     private var bestThreads = THREADS
 
+    /**
+     * Fork v6: the last measured preparation speed (song seconds per real second),
+     * kept across app versions so the buffer hold can size its first target from
+     * this phone's real pace before any window of the new version has landed.
+     * Updated (smoothed) on every timed window; null until one ever has.
+     */
+    @Volatile var speedEstimate: Double? = null
+        private set
+
     /** [MIN_SPEED], for Settings to quote. */
-    const val REQUIRED_SPEED = 1.8
+    const val REQUIRED_SPEED = 0.0 // Fork v2: no speed gate; playback is held to build a buffer instead (PlaybackService).
     /** The memory the stems need, as a phone's spec sheet would put it. */
     const val REQUIRED_MEMORY_GB = 8
     /** [MIN_CORES], for Settings to quote. */
@@ -87,9 +96,18 @@ object KaraokeDevice {
     @Volatile var mayRun = false
         private set
 
-    /** The threads the stem separator runs on: [THREADS], or [MORE_THREADS] once timed faster on them. */
+    /** The threads the stem separator runs on; auto-tuned per device since fork v7. */
     @Volatile var stemThreads = THREADS
         private set
+
+    /**
+     * Fork v7: measured preparation speed per thread count on this phone, so
+     * the separator can settle on the count this Tensor actually likes instead
+     * of a guess. a slower phone measured 0.87x on 2 threads and below 1x on 4 in
+     * different moments; only same-device timings over real windows settle it.
+     */
+    private val threadSpeeds = mutableMapOf<Int, Double>()
+    private val threadSamples = mutableMapOf<Int, Int>()
 
     private var prefs: SharedPreferences? = null
 
@@ -123,8 +141,18 @@ object KaraokeDevice {
         } else {
             Verdict.Unknown
         }
-        stemThreads = if (timedHere) stored.getInt(KEY_THREADS, THREADS) else THREADS
+        for (candidate in THREAD_CANDIDATES) {
+            stored.getFloat(KEY_THREAD_SPEED + candidate, -1f).takeIf { it > 0f }?.let {
+                threadSpeeds[candidate] = it.toDouble()
+            }
+            threadSamples[candidate] = stored.getInt(KEY_THREAD_SAMPLES + candidate, 0)
+        }
+        stemThreads = chooseThreads()
         bestSpeed = stored.getFloat(KEY_SPEED, -1f).takeIf { timedHere && it > 0f }?.toDouble()
+        // The speed estimate deliberately survives version changes (fork v6): a new
+        // build's first buffer target should still know this phone's pace. It is
+        // only an estimate for sizing the wait, never a gate.
+        speedEstimate = stored.getFloat(KEY_SPEED, -1f).takeIf { it > 0f }?.toDouble()
         bestThreads = if (timedHere) stored.getInt(KEY_SPEED_THREADS, THREADS) else THREADS
         settleEngine()
         Log.i(TAG, "memory ${memory.totalMem / 1_000_000} MB, ${Runtime.getRuntime().availableProcessors()} cores: " +
@@ -137,40 +165,83 @@ object KaraokeDevice {
      * time the next window again, on [stemThreads] threads.
      */
     fun record(audioSeconds: Double, millis: Long, threads: Int): Verdict {
-        if (_verdict.value != Verdict.Unknown) return _verdict.value
         val speed = audioSeconds * 1000.0 / millis.coerceAtLeast(1)
+        // Fork v6: every timed window refreshes the speed estimate the buffer
+        // hold sizes itself from, not just the first one that settled the verdict.
+        val previousEstimate = speedEstimate
+        // Fork v7: fall fast, rise slow. The estimate sizes the buffer hold,
+        // and an optimistic estimate is what re-pauses a song mid-session.
+        speedEstimate = when {
+            previousEstimate == null -> speed
+            speed < previousEstimate -> previousEstimate * 0.4 + speed * 0.6
+            else -> previousEstimate * 0.8 + speed * 0.2
+        }
+        val previousThreadSpeed = threadSpeeds[threads]
+        threadSpeeds[threads] =
+            if (previousThreadSpeed == null) speed else previousThreadSpeed * 0.6 + speed * 0.4
+        threadSamples[threads] = (threadSamples[threads] ?: 0) + 1
+        prefs?.edit()
+            ?.putFloat(KEY_THREAD_SPEED + threads, threadSpeeds[threads]!!.toFloat())
+            ?.putInt(KEY_THREAD_SAMPLES + threads, threadSamples[threads]!!)
+            ?.apply()
+        if (_verdict.value != Verdict.Unknown) {
+            prefs?.edit()
+                ?.putFloat(KEY_SPEED, speedEstimate!!.toFloat())
+                ?.putInt(KEY_SPEED_THREADS, threads)
+                ?.apply()
+            return _verdict.value
+        }
         if (speed > (bestSpeed ?: 0.0)) {
             bestSpeed = speed
             bestThreads = threads
         }
-        val verdict = when {
-            speed >= MIN_SPEED -> Verdict.Capable
-            // Worth one more try where there are cores for it: a little short on two
-            // threads may be enough on four.
-            threads < MORE_THREADS && speed >= MIN_SPEED / 2 &&
-                Runtime.getRuntime().availableProcessors() >= MIN_CORES -> {
-                stemThreads = MORE_THREADS
-                Verdict.Unknown
-            }
-            else -> Verdict.TooSlow
-        }
+        // Fork v2 (a mid-range phone, measured below 1x on 4 threads): the stems are forced
+        // whatever the timing says. Slower than real time is handled by holding
+        // playback until a large buffer of masks is ready, and re-holding if it
+        // drains, rather than by dropping to the vocals-only engine.
+        val verdict = Verdict.Capable
         Log.i(TAG, "separated ${"%.1f".format(audioSeconds)} s in $millis ms on $threads threads " +
             "(${"%.2f".format(speed)}x): $verdict")
         if (verdict == Verdict.Unknown) return verdict
-        // Too slow on the extra threads too: the stems go back to the default should the
-        // verdict ever be timed again.
-        if (verdict == Verdict.TooSlow) stemThreads = THREADS
         _verdict.value = verdict
         settleEngine()
         prefs?.edit()
             ?.putInt(KEY_VERDICT, verdict.ordinal)
             ?.putInt(KEY_THREADS, stemThreads)
-            ?.putFloat(KEY_SPEED, (bestSpeed ?: 0.0).toFloat())
+            ?.putFloat(KEY_SPEED, (speedEstimate ?: bestSpeed ?: 0.0).toFloat())
             ?.putInt(KEY_SPEED_THREADS, bestThreads)
             ?.putInt(KEY_VERSION, BuildConfig.VERSION_CODE)
             ?.putString(KEY_MODEL, AutomixModels.STEMS.fileName)
             ?.apply()
         return verdict
+    }
+
+    /**
+     * Fork v7: picks the thread count for the next karaoke track. Candidates
+     * with too few measured windows are explored first (one track each, in an
+     * order that starts from the known-good 4), then the fastest measured
+     * count wins. Exploration rides on real songs the user was going to karaoke
+     * anyway, so it adds no wait of its own; a slower candidate costs one
+     * song a slightly longer hold and is then left alone. Android exposes no
+     * CPU affinity to apps (no sched_setaffinity in android.system.Os), so
+     * thread count plus priority is the lever there is for the Tensor's
+     * big/mid/little mix.
+     */
+    @Synchronized
+    fun chooseThreads(): Int {
+        val unexplored = THREAD_CANDIDATES.firstOrNull { (threadSamples[it] ?: 0) < MIN_THREAD_SAMPLES }
+        val chosen = unexplored
+            ?: THREAD_CANDIDATES.maxByOrNull { threadSpeeds[it] ?: 0.0 }
+            ?: THREADS
+        if (chosen != stemThreads) {
+            Log.i(TAG, "karaoke threads $stemThreads -> $chosen " +
+                "(measured " + THREAD_CANDIDATES.joinToString {
+                    "$it:" + (threadSpeeds[it]?.let { v -> "%.2fx".format(v) } ?: "?") +
+                        "/${threadSamples[it] ?: 0}"
+                } + ")")
+        }
+        stemThreads = chosen
+        return chosen
     }
 
     /** The vocal model couldn't run here either (no analysis library): Karaoke is out of reach. */
@@ -181,7 +252,7 @@ object KaraokeDevice {
     }
 
     private fun settleEngine() {
-        val engine = if (mayRun && _verdict.value != Verdict.TooSlow) Engine.Stems else Engine.Vocals
+        val engine = if (mayRun) Engine.Stems else Engine.Vocals // Fork v2: stems forced, see record().
         _engine.value = engine
         _vocalsOnly.value = engine == Engine.Vocals
         _shortfalls.value = when {
@@ -200,16 +271,24 @@ object KaraokeDevice {
     private const val KEY_VERSION = "version"
     private const val KEY_MODEL = "model"
     private const val KEY_RULES = "rules"
+    private const val KEY_THREAD_SPEED = "thread_speed_"
+    private const val KEY_THREAD_SAMPLES = "thread_samples_"
+
+    /** Thread counts worth trying on a big/mid/little SoC, known-good first. */
+    private val THREAD_CANDIDATES = listOf(4, 3, 5, 2)
+
+    /** Windows per candidate before its speed is trusted for the choice. */
+    private const val MIN_THREAD_SAMPLES = 6
 
     /** The rules a stored verdict was reached by; raise it to have every phone timed again. */
-    private const val RULES = 2
+    private const val RULES = 4
 
     /** An 8 GB phone reports a little under 8e9 bytes, what the system keeps for itself taken off. */
     private const val MIN_MEMORY_BYTES = 7_000_000_000L
     private const val MIN_CORES = 8
 
     /** On a Galaxy S25 one thread ran a segment at 1.8x real time, two at 3x, and four were no faster than two. */
-    const val THREADS = 2
+    const val THREADS = 4
     const val MORE_THREADS = 4
 
     /**

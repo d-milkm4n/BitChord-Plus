@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.data.settings.AppSettings
@@ -40,6 +41,11 @@ import androidx.compose.ui.unit.dp
 
 /** Whether the liquid glass nav bar is turned on — see [AppSettings.liquidGlass]. */
 val LocalLiquidGlassEnabled = staticCompositionLocalOf { false }
+
+/** Fork v11: global style; MATERIAL_YOU frosts instead of refracting. */
+val LocalUiStyle = staticCompositionLocalOf {
+    com.music.bitchord.data.settings.UiStyle.LIQUID_GLASS
+}
 
 /** The backdrop content (app UI) that a liquid glass surface samples from. */
 val LocalAppBackdrop = staticCompositionLocalOf<Backdrop> { error("No AppBackdrop provided") }
@@ -70,15 +76,30 @@ private const val SURFACE_OPACITY = 0.4f
 /**
  * Resolution fraction the glass surface records and processes its backdrop at.
  *
- * A third, which is what Echo's `glassResolutionScale` comes to at this blur
- * radius. It was briefly raised to a half while the sharp-text bug was being
- * chased — wrongly, as it turned out: the cause was a transparent backdrop, not
- * the resample (see MainActivity's `paintBackdrop`). A third is nine times fewer
- * pixels than full resolution through the colour matrix, the blur and the lens
- * shader, on as many as six surfaces at once in the middle of a fold, and the
- * blur is what hides the upscale.
+ * Fork v11: 0.22, down from v9's 0.28 (and a third before that). It was
+ * briefly raised to a half while
+ * the sharp-text bug was being chased — wrongly, as it turned out: the cause
+ * was a transparent backdrop, not the resample (see MainActivity's
+ * `paintBackdrop`). At 0.22 the colour matrix, blur and lens shader run on
+ * about 5% of full-resolution pixels (0.28 was 8%, a third 11%) across as
+ * many as six surfaces at once in the middle of a fold; the 8dp frost hides
+ * the upscale either way, and the fork's blur slider only ever adds more frost
+ * on top. Testing showed the fold and Home scroll still stuttering on a slower
+ * a mid-range phone at 120Hz, where a frame is 8.3ms: this is the cheapest
+ * third of the glass pass back, with no change at rest beyond a softer
+ * refraction band.
  */
-private const val GLASS_RESOLUTION_SCALE = 0.33f
+private const val GLASS_RESOLUTION_SCALE = 0.22f
+
+/**
+ * High-quality glass recording scale (fork v12.3.20, nav bar; extended
+ * to the floating top controls after it): half resolution, a quarter of
+ * the pixels. Only for the surfaces he stares through all day — the nav
+ * bar and the header's back/actions glass — where page text slides
+ * underneath and the standing 0.22 scale pixelates it. Everything else
+ * keeps the cheap scale, and the performance frost still wins over it.
+ */
+private const val HIGH_QUALITY_GLASS_RESOLUTION_SCALE = 0.5f
 
 /**
  * The blur and resolution under [AppSettings.glassPerformance]. With no lens to
@@ -109,8 +130,32 @@ internal val GLASS_EDGE_COLOR = Color.White.copy(alpha = 0.10f)
  * arbitrary artwork, and it is what Echo's own glass nav bar uses.
  */
 @Composable
-fun glassContentColor(): Color =
-    if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color.Black else Color.White
+fun glassContentColor(): Color {
+    // Fork v9: with the system's Material You colours on, glass text/icons
+    // take the dynamic onSurface — still near-white on dark glass and
+    // near-black on light, so contrast over artwork holds, but tinted by
+    // the system palette instead of pure white/black.
+    val materialYou by AppSettings.materialYouColors.collectAsStateWithLifecycle()
+    if (materialYou != com.music.bitchord.data.settings.MaterialYouColors.OFF) {
+        return MaterialTheme.colorScheme.onSurface
+    }
+    return if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color.Black else Color.White
+}
+
+/**
+ * Fork v9: the selected tab on glass. With Material You colours on it is the
+ * dynamic primary (pastel on dark glass, saturated on light — both read
+ * against the frosted bar); off, it is [glassContentColor] as before.
+ */
+@Composable
+fun glassSelectedColor(): Color {
+    val materialYou by AppSettings.materialYouColors.collectAsStateWithLifecycle()
+    return if (materialYou != com.music.bitchord.data.settings.MaterialYouColors.OFF) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        glassContentColor()
+    }
+}
 
 /**
  * Selected-tab indicator colour for a glass surface: white in both themes.
@@ -121,12 +166,44 @@ fun glassContentColor(): Color =
  * raised out of the bar, as on iOS, not sunk.
  */
 @Composable
-fun glassIndicatorColor(): Color =
-    if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) {
+fun glassIndicatorColor(): Color {
+    // Fork v9: the selected pill takes the dynamic primary container under
+    // Material You colours, translucent so the glass still shows through.
+    val materialYou by AppSettings.materialYouColors.collectAsStateWithLifecycle()
+    if (materialYou != com.music.bitchord.data.settings.MaterialYouColors.OFF) {
+        return MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    }
+    return if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) {
         Color.White.copy(alpha = 0.5f)
     } else {
         Color.White.copy(alpha = DARK_INDICATOR_OPACITY)
     }
+}
+
+
+/**
+ * Fork v12.5.3 : the Material You surface, tuned by his three
+ * sliders — opacity, tint and tonal contrast. [tintColor] is the
+ * colour that belongs where the surface sits: the song's in the
+ * player, the system's (primary) in menus and bars. Tone picks the
+ * surface-container level, Material 3's own way of separating
+ * surfaces. No refraction and no blur: that is glass, this is tone.
+ */
+@Composable
+fun materialYouSurface(tintColor: Color? = null): Color {
+    val opacity by AppSettings.materialOpacity.collectAsStateWithLifecycle()
+    val tint by AppSettings.materialTint.collectAsStateWithLifecycle()
+    val tone by AppSettings.materialTone.collectAsStateWithLifecycle()
+    val scheme = MaterialTheme.colorScheme
+    val container = when {
+        tone < 0.25f -> scheme.surfaceContainerLowest
+        tone < 0.5f -> scheme.surfaceContainerLow
+        tone < 0.75f -> scheme.surfaceContainerHigh
+        else -> scheme.surfaceContainerHighest
+    }
+    val wash = tintColor ?: scheme.primary
+    return lerp(container, wash, tint * 0.55f).copy(alpha = opacity)
+}
 
 /** The selected tab's pill in dark theme, a step whiter than the bar. */
 private const val DARK_INDICATOR_OPACITY = 0.14f
@@ -144,7 +221,10 @@ fun Modifier.lightweightLiquidGlass(
     shape: CornerBasedShape,
     fallbackColor: Color,
 ): Modifier {
+    val materialYou = LocalUiStyle.current ==
+        com.music.bitchord.data.settings.UiStyle.MATERIAL_YOU
     val useGlass = LocalLiquidGlassEnabled.current && isGlassSupported()
+    val glassOpacity by AppSettings.glassOpacity.collectAsStateWithLifecycle()
     val glassTint = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) {
         Color(0xFFFAFAFA)
     } else {
@@ -154,11 +234,15 @@ fun Modifier.lightweightLiquidGlass(
 
     return clip(shape)
         .background(
-            color = if (useGlass) glassTint.copy(alpha = SURFACE_OPACITY) else fallbackColor,
+            color = when {
+                materialYou -> materialYouSurface()
+                useGlass -> glassTint.copy(alpha = glassOpacity)
+                else -> fallbackColor
+            },
             shape = shape,
         )
         .then(
-            if (useGlass) {
+            if (useGlass && !materialYou) {
                 HighlightElement(
                     shapeProvider = shapeProvider,
                     highlight = { Highlight.Default },
@@ -167,7 +251,11 @@ fun Modifier.lightweightLiquidGlass(
                 Modifier
             },
         )
-        .border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape)
+        .then(
+            // Fork v12.5.2 : no bevel anywhere in Material You.
+            if (materialYou) Modifier
+            else Modifier.border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape),
+        )
 }
 
 /**
@@ -181,6 +269,9 @@ fun Modifier.lightweightLiquidGlass(
  */
 @Composable
 fun Modifier.liquidGlassRim(shape: CornerBasedShape): Modifier {
+    if (LocalUiStyle.current == com.music.bitchord.data.settings.UiStyle.MATERIAL_YOU) {
+        return this
+    }
     if (!LocalLiquidGlassEnabled.current || !isGlassSupported()) return this
     val shapeProvider = remember(shape) { ShapeProvider { shape } }
     return then(
@@ -216,19 +307,63 @@ fun Modifier.liquidGlass(
     shape: CornerBasedShape,
     /** Drawn over the glass in place of the theme's default tint, when set. */
     surfaceTint: Color? = null,
+    /**
+     * Fork v12.3.20: «la transparencia pixela el contenido de
+     * abajo... me gustaria si fuera de mas calidad». The nav bar
+     * is the surface he stares through all day, text sliding
+     * under it; at the standing 0.22 recording scale that text
+     * pixelates. High quality records this surface at half
+     * resolution instead — still a quarter of the pixels, and
+     * only for the nav surfaces and the floating top controls
+     * (back circle, actions pill — small enough that the sharper
+     * recording is cheap), so the fold and Home scroll keep the
+     * cheap scale everywhere else. The performance frost setting
+     * still wins over it.
+     */
+    highQuality: Boolean = false,
+    /**
+     * A floor under the actual blur radius, for a surface whose text has to
+     * stay readable even with the frost slider at zero. Zero (the default)
+     * leaves every other glass surface exactly as the slider left it.
+     */
+    minBlurDp: Float = 0f,
 ): Modifier {
     if (!isGlassSupported()) return this
+    // Fork v11: Material You global style — frosted Material 3 surface,
+    // no backdrop sampling at all, so scroll and bar stay cheap. The
+    // transparency slider still tunes how see-through it is.
+    if (LocalUiStyle.current == com.music.bitchord.data.settings.UiStyle.MATERIAL_YOU) {
+        // Fork v12.5.3 : his Material You sliders — opacity,
+        // tint (the song's colour when [surfaceTint] carries it, the
+        // system's otherwise) and tonal contrast. No bevel: tonal
+        // surfaces separate by tone, not outline.
+        return clip(shape)
+            .background(materialYouSurface(surfaceTint), shape)
+    }
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     if (reduceDynamicBlur) {
         return background(MaterialTheme.colorScheme.surface, shape)
             .border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape)
     }
     val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
+    val glassOpacity by AppSettings.glassOpacity.collectAsStateWithLifecycle()
+    val glassBlurDp by AppSettings.glassBlurDp.collectAsStateWithLifecycle()
     val backdrop = LocalAppBackdrop.current
     val exportedBackdrop = LocalGlassExport.current
     val density = LocalDensity.current
-    val resolutionScale = if (glassPerformance) FROST_RESOLUTION_SCALE else GLASS_RESOLUTION_SCALE
-    val blurRadiusDp = if (glassPerformance) FROST_BLUR_RADIUS_DP else BLUR_RADIUS_DP
+    val resolutionScale = when {
+        glassPerformance -> FROST_RESOLUTION_SCALE
+        highQuality -> HIGH_QUALITY_GLASS_RESOLUTION_SCALE
+        else -> GLASS_RESOLUTION_SCALE
+    }
+    // Fork v7: the fork's blur slider; performance frost stays twice the radius.
+    // Fork v12.3.8: «el slider de difuminado de cristal no hace casi
+    // nada» — mapped so it is felt across its range, anchored at the
+    // factory 8dp so the approved default look does not move:
+    // 0 -> 0, 4 -> 2.8, 8 -> 8, 16 -> 22.6, 24 -> 41.6.
+    val mappedBlurDp = 8f * Math.pow((glassBlurDp / 8f).toDouble(), 1.5).toFloat()
+    val blurRadiusDp = (if (glassPerformance) mappedBlurDp * 2f else mappedBlurDp)
+        .coerceAtLeast(minBlurDp)
     val blurPx = with(density) { blurRadiusDp.dp.toPx() } * resolutionScale
     val lensHeightPx = with(density) { (LENS_HEIGHT * LENS_MAX_DP).dp.toPx() } * resolutionScale
     val lensAmountPx = with(density) { (LENS_AMOUNT * LENS_MAX_DP).dp.toPx() } * resolutionScale
@@ -237,12 +372,15 @@ fun Modifier.liquidGlass(
     } else {
         Color(0xFF121212)
     }
-    val surfaceTintColor = surfaceTint ?: themeTint.copy(alpha = SURFACE_OPACITY)
+    val surfaceTintColor = surfaceTint ?: themeTint.copy(alpha = glassOpacity)
 
-    return drawBackdrop(
-        backdrop = backdrop,
-        shape = { shape },
-        effects = {
+    // Fork v11: held lambdas. DrawBackdropElement compares its effects and
+    // surface lambdas by identity, so fresh ones on every recomposition of
+    // the bar (a song tick, a tab change) updated the node and invalidated
+    // its draw cache even when nothing about the glass had moved. Keyed on
+    // the values they close over, they now only change when the glass does.
+    val effects = remember(blurPx, lensHeightPx, lensAmountPx, glassPerformance) {
+        val block: com.music.bitchord.ui.components.backdrop.BackdropEffectScope.() -> Unit = {
             colorControls(saturation = 1f + 0.5f * VIBRANCY)
             blur(blurPx)
             if (!glassPerformance && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -250,16 +388,104 @@ fun Modifier.liquidGlass(
                     refractionHeight = lensHeightPx,
                     refractionAmount = lensAmountPx,
                     depthEffect = true,
-                    chromaticAberration = true,
+                    // Fork v9: no chromatic aberration on the standing
+                    // surfaces (see git history); the travelling selection
+                    // pill keeps it.
+                    chromaticAberration = false,
                 )
             }
-        },
+        }
+        block
+    }
+    val drawSurface = remember(surfaceTintColor) {
+        val block: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
+            drawRect(color = surfaceTintColor, size = size)
+        }
+        block
+    }
+    val shapeBlock = remember(shape) { { shape } }
+    return drawBackdrop(
+        backdrop = backdrop,
+        shape = shapeBlock,
+        effects = effects,
         highlight = { Highlight.Default },
         shadow = { Shadow.Default },
-        onDrawSurface = {
-            drawRect(color = surfaceTintColor, size = size)
-        },
+        onDrawSurface = drawSurface,
         exportedBackdrop = exportedBackdrop,
         backdropScale = resolutionScale,
+    )
+}
+
+/**
+ * Fork v12.1: the lock-screen player's Liquid Glass — the SAME full
+ * effect as the nav bar (vibrancy, blur, lens refraction with
+ * chromatic aberration, specular Highlight rim, shadow), sampling
+ * the sleeve backdrop the lock screen records into [LocalAppBackdrop].
+ * Fork: with the same sliders it must look like the same glass; the
+ * old Haze blur-only card never did. Tuned by the lock sliders.
+ */
+/**
+ * Fork 1.0.0 (87): the lock sleeve's accent, published by the lock
+ * screen for the «Tinte» slider — exactly the widgets' pill tint,
+ * the artwork colour laid over the glass at the slider's strength.
+ */
+object LockSongTint {
+    val accent = kotlinx.coroutines.flow.MutableStateFlow<Color?>(null)
+}
+
+@Composable
+fun Modifier.lockLiquidGlass(shape: CornerBasedShape): Modifier {
+    val opacity by AppSettings.lockGlassOpacity.collectAsStateWithLifecycle()
+    val blurDp by AppSettings.lockGlassBlurDp.collectAsStateWithLifecycle()
+    val songTint by AppSettings.lockPillSongTint.collectAsStateWithLifecycle()
+    val songAccent by LockSongTint.accent.collectAsStateWithLifecycle()
+    if (!isGlassSupported() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        var modifier = clip(shape).background(Color.White.copy(alpha = opacity * 0.25f), shape)
+        if (songTint > 0f && songAccent != null) {
+            modifier = modifier.background(songAccent!!.copy(alpha = songTint), shape)
+        }
+        return modifier.border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape)
+    }
+    val backdrop = LocalAppBackdrop.current
+    val density = LocalDensity.current
+    val blurPx = with(density) { blurDp.dp.toPx() } * GLASS_RESOLUTION_SCALE
+    val lensHeightPx = with(density) { (LENS_HEIGHT * LENS_MAX_DP).dp.toPx() } * GLASS_RESOLUTION_SCALE
+    val lensAmountPx = with(density) { (LENS_AMOUNT * LENS_MAX_DP).dp.toPx() } * GLASS_RESOLUTION_SCALE
+    val tint = Color.White.copy(alpha = opacity * 0.25f)
+    val effects = remember(blurPx, lensHeightPx, lensAmountPx) {
+        val block: com.music.bitchord.ui.components.backdrop.BackdropEffectScope.() -> Unit = {
+            colorControls(saturation = 1f + 0.5f * VIBRANCY)
+            blur(blurPx)
+            lens(
+                refractionHeight = lensHeightPx,
+                refractionAmount = lensAmountPx,
+                depthEffect = true,
+                chromaticAberration = true,
+            )
+        }
+        block
+    }
+    val drawSurface = remember(tint, songTint, songAccent) {
+        val block: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
+            drawRect(color = tint, size = size)
+            if (songTint > 0f && songAccent != null) {
+                drawRect(color = songAccent!!.copy(alpha = songTint), size = size)
+            }
+        }
+        block
+    }
+    val shapeBlock = remember(shape) { { shape } }
+    // Fork: at high transparency the default drop shadow showed as a
+    // transparent layer under the card that did not match its size.
+    // No shadow here, and clip to the shape, so the glass is exactly
+    // the card's size and shape at any transparency.
+    return clip(shape).drawBackdrop(
+        backdrop = backdrop,
+        shape = shapeBlock,
+        effects = effects,
+        highlight = { Highlight.Default },
+        shadow = { null },
+        onDrawSurface = drawSurface,
+        backdropScale = GLASS_RESOLUTION_SCALE,
     )
 }

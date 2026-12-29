@@ -41,4 +41,33 @@ object AndroidAppUiHost : AppUiHost {
         }
         return art?.videoUrl?.takeUnless { AppSettings.disableArtistVideo.value }?.let { CanvasArtwork(url = it) }
     }
+
+    override suspend fun hasOfficialVideo(
+        videoId: String,
+        isVideo: Boolean,
+        title: String,
+        artist: String,
+    ): Boolean {
+        if (videoId.isBlank() || AppSettings.hideVideoBadge.value) return false
+        // A video row whose title did not already say official
+        // (music) video is judged on its raw YouTube title: OMV
+        // typing alone also covers the official audio, which is
+        // not a badge. A catalogue row asks whether a video exists
+        // for it at all.
+        if (isVideo) {
+            return YtMusicRepository.hasOfficialVideoUpload(videoId, title, artist)
+        }
+        // No gate here any more: the repository shares one resolution
+        // per track across every asker and holds the concurrency
+        // limit itself, so rows and page prefetches no longer stack
+        // separate queues — or duplicate each other's requests.
+        return YtMusicRepository.hasOfficialVideo(videoId, title, artist)
+    }
+
+    override fun cachedOfficialVideo(videoId: String): Boolean? =
+        if (AppSettings.hideVideoBadge.value) {
+            null
+        } else {
+            YtMusicRepository.cachedOfficialVideo(videoId)
+        }
 }

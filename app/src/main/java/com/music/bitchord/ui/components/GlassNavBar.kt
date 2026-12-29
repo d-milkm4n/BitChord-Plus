@@ -122,7 +122,7 @@ fun GlassNavBar(
     // lambda, which the tab bar sees as a changed argument and recomposes on.
     val pillShape = remember { RoundedCornerShape(percent = 50) }
     val contentColor = glassContentColor()
-    val selectedColor = contentColor
+    val selectedColor = glassSelectedColor() // Fork v9: dynamic primary under Material You colours
     val unselectedColor = contentColor.copy(alpha = 0.65f)
     val haptics = rememberHaptics()
 
@@ -141,14 +141,19 @@ fun GlassNavBar(
     // A factory, not a value — see the note in FloatingTabBar's header. Each of
     // the three surfaces gets its own glass modifier and so its own shape cache.
     // The theme's own glass tint, as the liquid top bar has it — no white wash.
-    val glassSurface: @Composable () -> Modifier = { Modifier.liquidGlass(shape = pillShape) }
+    // Fork v11: held, so the tab bar doesn't see a new factory (and
+    // recompose) on every pass of this bar.
+    val glassSurface: @Composable () -> Modifier = remember(pillShape) {
+        { Modifier.liquidGlass(shape = pillShape, highQuality = true) }
+    }
 
+    val hideNavLabels by AppSettings.hideNavLabels.collectAsStateWithLifecycle()
     FloatingTabBar(
         selectedTabKey = selectedIndex,
         scrollConnection = scrollConnection,
         modifier = modifier
             .windowInsetsPadding(floatingBarInsets)
-            .padding(horizontal = NAV_BAR_GUTTER)
+            .padding(horizontal = if (hideNavLabels) 34.dp else NAV_BAR_GUTTER)
             .padding(bottom = NAV_BAR_LIFT)
             .fillMaxWidth(),
         tabBarContentModifier = glassSurface,
@@ -221,7 +226,7 @@ fun GlassNavBar(
         // inset the ripple.
         sizes = FloatingTabBarDefaults.sizes(
             tabBarContentPadding = PaddingValues(PILL_INSET),
-            tabExpandedContentPadding = PaddingValues(vertical = TAB_VERTICAL_PADDING),
+            tabExpandedContentPadding = PaddingValues(vertical = if (hideNavLabels) 13.5.dp else TAB_VERTICAL_PADDING),
             // Collapsed, Apple's row is narrower and more spaced: 48pt circles
             // 28pt in from the screen's sides, 14pt apart, centred on the line
             // the expanded bar's middle runs along.
@@ -260,8 +265,8 @@ fun GlassNavBar(
                     modifier = Modifier.size(TAB_ICON_SIZE),
                 )
             }
-            val title = @Composable {
-                Text(
+            val title: @Composable () -> Unit = @Composable {
+                if (!hideNavLabels) Text(
                     text = tab.label,
                     style = tabLabelStyle(),
                     color = tint,
@@ -341,6 +346,10 @@ private fun GlassNowPlaying(
         fontSize = ACCESSORY_ARTIST_SIZE,
         letterSpacing = ACCESSORY_ARTIST_TRACKING,
     )
+    val miniSongTint by AppSettings.miniPlayerSongTint.collectAsStateWithLifecycle()
+    val miniSongPalette = if (miniSongTint) {
+        com.music.bitchord.ui.theme.rememberArtworkPalette(song.thumbnailUrl)
+    } else null
     val glyphSlot = if (isInline) 32.dp else 40.dp
     val glyphSize = if (isInline) 24.dp else EXPANDED_GLYPH_SIZE
 
@@ -377,6 +386,12 @@ private fun GlassNowPlaying(
                 scaleY = pressScale
             }
             .then(modifier)
+            .then(
+                if (miniSongPalette != null) Modifier.background(
+                    miniSongPalette.accent.copy(alpha = 0.38f),
+                    RoundedCornerShape(percent = 50),
+                ) else Modifier,
+            )
             .clickable(
                 interactionSource = pressSource,
                 indication = null,

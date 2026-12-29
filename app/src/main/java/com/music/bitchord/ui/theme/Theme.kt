@@ -6,6 +6,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Typography
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import android.os.Build
+import androidx.compose.ui.platform.LocalContext
+import com.music.bitchord.data.settings.MaterialYouColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
@@ -167,11 +172,54 @@ private fun Typography.withFamily(family: FontFamily) = Typography(
 fun BitChordTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     font: AppFont = AppFont.DEFAULT,
+    /**
+     * Fork v9: the system's Material You palette. TEXT_ICONS keeps the app's
+     * own black/white surfaces and takes the dynamic scheme's text, icon and
+     * accent roles (onBackground/onSurface/onSurfaceVariant/primary and
+     * friends — the roles Material guarantees contrast for on those
+     * surfaces); FULL is the dynamic scheme whole. Android 12+ only; below
+     * that the fixed scheme stands.
+     */
+    materialYou: MaterialYouColors = MaterialYouColors.OFF,
     content: @Composable () -> Unit,
 ) {
     val isPersian = LocalConfiguration.current.locales.get(0)?.language == "fa"
+    val base = if (darkTheme) DarkColors else LightColors
+    val context = LocalContext.current
+    val scheme = if (materialYou == MaterialYouColors.OFF ||
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+    ) {
+        base
+    } else {
+        val dynamic = if (darkTheme) dynamicDarkColorScheme(context)
+        else dynamicLightColorScheme(context)
+        when (materialYou) {
+            MaterialYouColors.FULL -> dynamic
+            else -> base.copy(
+                primary = dynamic.primary,
+                onPrimary = dynamic.onPrimary,
+                primaryContainer = dynamic.primaryContainer,
+                onPrimaryContainer = dynamic.onPrimaryContainer,
+                secondary = dynamic.secondary,
+                onSecondary = dynamic.onSecondary,
+                secondaryContainer = dynamic.secondaryContainer,
+                onSecondaryContainer = dynamic.onSecondaryContainer,
+                tertiary = dynamic.tertiary,
+                onTertiary = dynamic.onTertiary,
+                tertiaryContainer = dynamic.tertiaryContainer,
+                onTertiaryContainer = dynamic.onTertiaryContainer,
+                onBackground = dynamic.onBackground,
+                onSurface = dynamic.onSurface,
+                onSurfaceVariant = dynamic.onSurfaceVariant,
+                outline = dynamic.outline,
+                outlineVariant = dynamic.outlineVariant,
+                inversePrimary = dynamic.inversePrimary,
+                surfaceTint = dynamic.surfaceTint,
+            )
+        }
+    }
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = scheme,
         typography = when {
             isPersian -> VazirmatnTypography
             font == AppFont.LEGACY -> LegacyTypography

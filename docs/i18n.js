@@ -20,6 +20,7 @@
       h1: 'Karaoke that actually works on your phone',
       tag: 'BitChord + is an unofficial, open-source fork of <a href="https://github.com/TeamBitChord/BitChord">BitChord</a> for Android — real-stem karaoke on any phone, Smart Search, Liquid Glass or Material You, widgets and a customizable lock screen. Community-driven: your ideas shape the app.',
       download: 'Download',
+      obtainium: 'Add to Obtainium',
       support: 'Support BitChord +',
       cap1: 'Karaoke, real stems', cap2: 'Player with Canvas', cap3: 'Album page',
       cap4: 'Lock screen · Material You', cap5: 'Lock screen · Liquid Glass',
@@ -45,6 +46,7 @@
       h1: 'Karaoke que funciona de verdad en tu móvil',
       tag: 'BitChord + es un fork no oficial y open source de <a href="https://github.com/TeamBitChord/BitChord">BitChord</a> para Android: karaoke con stems reales en cualquier móvil, Smart Search, Liquid Glass o Material You, widgets y pantalla de bloqueo personalizable. Hecho con la comunidad: tus ideas dan forma a la app.',
       download: 'Descargar',
+      obtainium: 'Añadir a Obtainium',
       support: 'Apoyar BitChord +',
       cap1: 'Karaoke, stems reales', cap2: 'Reproductor con Canvas', cap3: 'Página del álbum',
       cap4: 'Bloqueo · Material You', cap5: 'Bloqueo · Liquid Glass',
@@ -70,6 +72,7 @@
       h1: 'Un karaoké qui marche vraiment sur ton téléphone',
       tag: 'BitChord + est un fork non officiel et open source de <a href="https://github.com/TeamBitChord/BitChord">BitChord</a> pour Android : karaoké avec de vrais stems sur n’importe quel téléphone, Smart Search, Liquid Glass ou Material You, widgets et écran de verrouillage personnalisable. Porté par la communauté : tes idées façonnent l’app.',
       download: 'Télécharger',
+      obtainium: 'Ajouter à Obtainium',
       support: 'Soutenir BitChord +',
       cap1: 'Karaoké, vrais stems', cap2: 'Lecteur avec Canvas', cap3: 'Page de l’album',
       cap4: 'Verrouillage · Material You', cap5: 'Verrouillage · Liquid Glass',
@@ -95,6 +98,7 @@
       h1: 'Karaoke che funziona davvero sul tuo telefono',
       tag: 'BitChord + è un fork non ufficiale e open source di <a href="https://github.com/TeamBitChord/BitChord">BitChord</a> per Android: karaoke con stems reali su qualsiasi telefono, Smart Search, Liquid Glass o Material You, widget e schermata di blocco personalizzabile. Guidato dalla community: le tue idee danno forma all’app.',
       download: 'Scarica',
+      obtainium: 'Aggiungi a Obtainium',
       support: 'Sostieni BitChord +',
       cap1: 'Karaoke, stems reali', cap2: 'Player con Canvas', cap3: 'Pagina dell’album',
       cap4: 'Blocco · Material You', cap5: 'Blocco · Liquid Glass',
@@ -120,6 +124,7 @@
       h1: 'Karaoke que funciona mesmo no teu telemóvel',
       tag: 'O BitChord + é um fork não oficial e open source do <a href="https://github.com/TeamBitChord/BitChord">BitChord</a> para Android: karaoke com stems reais em qualquer telemóvel, Smart Search, Liquid Glass ou Material You, widgets e ecrã de bloqueio personalizável. Feito com a comunidade: as tuas ideias dão forma à app.',
       download: 'Descarregar',
+      obtainium: 'Adicionar ao Obtainium',
       support: 'Apoiar o BitChord +',
       cap1: 'Karaoke, stems reais', cap2: 'Leitor com Canvas', cap3: 'Página do álbum',
       cap4: 'Bloqueio · Material You', cap5: 'Bloqueio · Liquid Glass',
@@ -145,6 +150,7 @@
       h1: 'Karaoke जो सच में आपके फ़ोन पर चलता है',
       tag: 'BitChord + Android के लिए <a href="https://github.com/TeamBitChord/BitChord">BitChord</a> का एक अनाधिकारिक, open source fork है — किसी भी फ़ोन पर असली stems वाला karaoke, Smart Search, Liquid Glass या Material You, widgets और customizable lock screen। Community के साथ बना है: आपके ideas ही app को आकार देते हैं।',
       download: 'डाउनलोड करें',
+      obtainium: 'Obtainium में जोड़ें',
       support: 'BitChord + को support करें',
       cap1: 'Karaoke, असली stems', cap2: 'Canvas के साथ player', cap3: 'Album page',
       cap4: 'Lock screen · Material You', cap5: 'Lock screen · Liquid Glass',
@@ -170,6 +176,7 @@
       h1: 'Karaoke na talagang gumagana sa phone mo',
       tag: 'Ang BitChord + ay isang unofficial, open-source na fork ng <a href="https://github.com/TeamBitChord/BitChord">BitChord</a> para sa Android — karaoke na may tunay na stems sa kahit anong phone, Smart Search, Liquid Glass o Material You, widgets at customizable na lock screen. Gawa kasama ang community: ang ideas mo ang humuhubog sa app.',
       download: 'I-download',
+      obtainium: 'Idagdag sa Obtainium',
       support: 'Suportahan ang BitChord +',
       cap1: 'Karaoke, tunay na stems', cap2: 'Player na may Canvas', cap3: 'Album page',
       cap4: 'Lock screen · Material You', cap5: 'Lock screen · Liquid Glass',
@@ -287,6 +294,24 @@
     document.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape') close();
     });
+    // Balanced headline (no lone word on the last line) + Obtainium button
+    // whose config already carries the package id, so Obtainium does not
+    // ask to download the APK just to identify the app.
+    var style = document.createElement('style');
+    style.textContent = 'h1{text-wrap:balance}' +
+      '@media (max-width:480px){h1{font-size:clamp(1.15rem,5.6vw,1.35rem);line-height:1.35}}';
+    document.head.appendChild(style);
+    var buttons = document.querySelector('.buttons');
+    if (buttons && !buttons.querySelector('[data-i18n="obtainium"]')) {
+      var ob = document.createElement('a');
+      ob.className = 'btn ghost';
+      ob.href = 'https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.music.bitchord.karaoke%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fd-milkm4n%2FBitChord-Plus%22%2C%22author%22%3A%22d-milkm4n%22%2C%22name%22%3A%22BitChord%20%2B%22%7D';
+      ob.setAttribute('data-i18n', 'obtainium');
+      ob.setAttribute('data-i18n-text', '');
+      ob.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Add to Obtainium';
+      var support = buttons.querySelector('a[href*="paypal"]');
+      if (support) buttons.insertBefore(ob, support); else buttons.appendChild(ob);
+    }
     apply(initialLang());
   }
 

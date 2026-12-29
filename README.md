@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/d-milkm4n/BitChord-Plus"><img src="https://img.shields.io/badge/Get_it_on-Obtainium-6A1B9A?style=for-the-badge" alt="Get it on Obtainium" /></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.music.bitchord.karaoke%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fd-milkm4n%2FBitChord-Plus%22%2C%22author%22%3A%22d-milkm4n%22%2C%22name%22%3A%22BitChord%20%2B%22%7D"><img src="https://img.shields.io/badge/Get_it_on-Obtainium-6A1B9A?style=for-the-badge" alt="Get it on Obtainium" /></a>
 </p>
 
 <p align="center">

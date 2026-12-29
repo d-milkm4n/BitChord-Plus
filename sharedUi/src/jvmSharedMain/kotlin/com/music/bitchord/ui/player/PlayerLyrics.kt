@@ -554,6 +554,7 @@ internal fun LyricsStatusWithChange(
     onStatusClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    if (status.isBlank()) return
     val haptics = rememberHaptics()
     Row(
         modifier = modifier.additiveChrome(LocalPlayerChrome.current),
@@ -1545,11 +1546,15 @@ internal fun RomanizationToggleButton(
     showingRomanization: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    /** Fork v7: long-press opens the lyrics source picker. */
+    onLongClick: (() -> Unit)? = null,
+    /** Fork v7: the globe opens the source picker; no romanization state. */
+    sourceMode: Boolean = false,
 ) {
-    val active = showingRomanization || state is LyricsTranslationUiState.Loading
+    val active = !sourceMode && (showingRomanization || state is LyricsTranslationUiState.Loading)
     val chrome = LocalPlayerChrome.current
     val tint = when {
-        !enabled || state is LyricsTranslationUiState.SameLanguage -> chromeWhite(0.42f)
+        !enabled || (!sourceMode && state is LyricsTranslationUiState.SameLanguage) -> chromeWhite(0.42f)
         active -> Color.White.copy(alpha = if (chrome) CHROME_FULL_ALPHA else 1f)
         else -> chromeWhite(0.78f)
     }
@@ -1563,15 +1568,16 @@ internal fun RomanizationToggleButton(
             .clip(CircleShape)
             .additiveChrome(chrome)
             .background(Color.White.copy(alpha = discAlpha))
-            .clickable(
+            .combinedClickable(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
+                onLongClick = onLongClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (state is LyricsTranslationUiState.Loading) {
+        if (!sourceMode && state is LyricsTranslationUiState.Loading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
                 color = tint,
@@ -1581,8 +1587,11 @@ internal fun RomanizationToggleButton(
             Icon(
                 imageVector = Icons.Rounded.Language,
                 contentDescription = stringResource(
-                    if (showingRomanization) Res.string.show_original_lyrics
-                    else Res.string.romanize_lyrics,
+                    when {
+                        sourceMode -> Res.string.lyrics_source_picker
+                        showingRomanization -> Res.string.show_original_lyrics
+                        else -> Res.string.romanize_lyrics
+                    },
                 ),
                 tint = tint,
                 modifier = Modifier.size(19.dp),
@@ -1607,13 +1616,20 @@ internal fun LyricsTranslationMotion(
 ) {
     val progress = remember { Animatable(1f) }
     val foreground = rememberIsForeground()
+    // While Karaoke is preparing, stem inference owns the CPU; the
+    // translation particle transition is decoration and yields, so
+    // showing the translation never starves the separation.
+    val karaokeOn by PlayerSettings.karaokeEnabled.collectAsStateWithLifecycle()
+    val karaokeStatus by PlayerSettings.karaokeStatus.collectAsStateWithLifecycle()
+    val effectiveReduceMotion = reduceMotion ||
+        (karaokeOn && karaokeStatus == KaraokeStatus.Preparing)
     // Reopening the panel or returning from the background must not replay a
     // previous toggle. A new toggle cancels the previous effect automatically.
     var consumedTrigger by remember { mutableIntStateOf(trigger) }
-    LaunchedEffect(trigger, reduceMotion, foreground) {
+    LaunchedEffect(trigger, effectiveReduceMotion, foreground) {
         val changed = trigger != consumedTrigger
         consumedTrigger = trigger
-        if (!changed || trigger <= 0 || reduceMotion || !foreground) {
+        if (!changed || trigger <= 0 || effectiveReduceMotion || !foreground) {
             progress.snapTo(1f)
         } else {
             progress.snapTo(0f)
@@ -1629,7 +1645,7 @@ internal fun LyricsTranslationMotion(
         // particular, do not read progress in composition or apply a clipping
         // layer here: the panel's active line deliberately scales beyond its
         // measured bounds and its glow uses unbounded blur.
-        content(progress.asState().takeIf { !reduceMotion && foreground && trigger > 0 })
+        content(progress.asState().takeIf { !effectiveReduceMotion && foreground && trigger > 0 })
     }
 }
 
@@ -3418,7 +3434,8 @@ internal fun rememberLyricsTranslation(
             stringResource(Res.string.lyrics_already_in_language, translationLanguageName)
         romanizationState is LyricsTranslationUiState.SameLanguage ->
             stringResource(Res.string.lyrics_already_romanized)
-        lyricsSource != null -> stringResource(Res.string.lyrics_by, lyricsSource.label)
+        // Fork v7: no "Lyrics by …" line; the globe opens the picker.
+        lyricsSource != null -> ""
         lyricsUnavailable -> stringResource(Res.string.no_lyrics_found)
         lyrics.isNullOrEmpty() -> loadingText
         else -> stringResource(Res.string.lyrics_saved_with_download)

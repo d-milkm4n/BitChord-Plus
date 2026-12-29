@@ -5,7 +5,10 @@ import android.view.TextureView
 import android.view.ViewGroup
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -16,7 +19,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.viewinterop.AndroidView
@@ -94,7 +104,7 @@ object MusicVideoEngine {
     private const val RELEASE_GRACE_MS = 4_000L
 
     /** Bounded ranges, for the same reason as the audio — see [ChunkedDataSource]. */
-    private const val CHUNK_BYTES = 1L * 1024 * 1024
+    private const val CHUNK_BYTES = 128L * 1024
 
     /** A googlevideo URL lives about six hours; a resolved stream is reused well inside that. */
     private const val STREAM_TTL_MS = 60 * 60 * 1000L
@@ -165,6 +175,21 @@ object MusicVideoEngine {
     /** The video whose frames are on screen now, once its first one has landed. */
     val shownVideoId: StateFlow<String?> = _shownVideoId.asStateFlow()
 
+    private val _ambientFrame =
+        MutableStateFlow<androidx.compose.ui.graphics.ImageBitmap?>(null)
+
+    /**
+     * Fork v12.5.3 : the playing video's colours, sampled small and
+     * often, for the ambient glow round the picture and the player
+     * background reflection. Null when no video picture is on screen.
+     */
+    val ambientFrame: StateFlow<androidx.compose.ui.graphics.ImageBitmap?> =
+        _ambientFrame.asStateFlow()
+
+    internal fun publishAmbient(frame: androidx.compose.ui.graphics.ImageBitmap?) {
+        _ambientFrame.value = frame
+    }
+
     private val _frameOn = MutableStateFlow<TextureView?>(null)
 
     /** The surface the last frame was drawn to. */
@@ -194,7 +219,10 @@ object MusicVideoEngine {
     val aspect: StateFlow<Float> = _aspect.asStateFlow()
 
     private val controllerListener = object : Player.Listener {
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = refresh()
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            refresh()
+            prefetch()
+        }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _playing.value = isPlaying
             sync()
@@ -268,6 +296,7 @@ object MusicVideoEngine {
         controller?.addListener(controllerListener)
         _playing.value = controller?.isPlaying == true
         refresh()
+        prefetch()
     }
 
     /**
@@ -313,6 +342,15 @@ object MusicVideoEngine {
     }
 
     private fun ensurePlayer(context: Context): ExoPlayer = player ?: ExoPlayer.Builder(context)
+        // Fork v12.3.2: videos should start sooner — a small
+        // start buffer (the picture only has to keep up with the
+        // audio, which is already playing) instead of ExoPlayer's
+        // default seconds of pre-roll.
+        .setLoadControl(
+            androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(1_000, 15_000, 250, 500)
+                .build(),
+        )
         .build()
         .apply {
             volume = 0f
@@ -328,6 +366,45 @@ object MusicVideoEngine {
         val exo = player ?: return
         if (!exo.playWhenReady && exo.playbackState != Player.STATE_IDLE) {
             exo.seekTo(exo.currentPosition)
+        }
+    }
+
+    /**
+     * Fork: «sigue tardando muchisimo en empezar». The stream for the
+     * current video — and the next one in the queue — is resolved as
+     * soon as the track lands, whether or not a surface is showing
+     * yet, so opening the player finds it already in hand instead of
+     * starting the client race then.
+     */
+    private val prefetching = HashSet<String>()
+
+    private fun prefetch() {
+        val audio = controller ?: return
+        val index = audio.currentMediaItemIndex
+        for (i in index..index + 1) {
+            if (i !in 0 until audio.mediaItemCount) continue
+            val song = audio.getMediaItemAt(i).toSong()
+            if (!song.isVideo || song.videoId in noPicture) continue
+            if (!MusicOnlyPlayback.showsPicture(song.videoId)) continue
+            val cap = capFor(song.videoId)
+            if (cachedStream(song.videoId, cap) != null) continue
+            if (!prefetching.add(song.videoId)) continue
+            scope.launch {
+                try {
+                    resolve(song.videoId, cap)?.let { stream ->
+                        streams[song.videoId] =
+                            Triple(stream, cap, System.currentTimeMillis())
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // A failed prefetch is just a cold start later;
+                    // load() asks again and owns the verdict.
+                    TrackLog.d(TAG, "video: prefetch found none (${e.message})", about = song.videoId)
+                } finally {
+                    prefetching.remove(song.videoId)
+                }
+            }
         }
     }
 
@@ -676,7 +753,7 @@ object MusicVideoEngine {
      * How long the usual picture ask has before visionOS starts beside it.
      * A working one answers in well under a second, PO token included.
      */
-    private const val VISIONOS_DELAY_MS = 2_000L
+    private const val VISIONOS_DELAY_MS = 200L
 
     private val NEWPIPE_REASONS = setOf(
         StreamResolveException.Reason.UNAVAILABLE,
@@ -731,7 +808,121 @@ internal fun AndroidMusicVideo(
         label = "musicVideoAlpha",
     )
 
-    Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+    // Fork: ambient light round the video, as YouTube's official app —
+    // the picture's own colours glowing behind it, and the whole
+    // player background as its reflection. Sampling history: 800ms +
+    // crossfade lagged («la reflexion va con retraso»); 450ms samples
+    // under a 900ms crossfade read as «solo 3-4 fotogramas cambiando
+    // a toda leche bajo una capa de difuminado» (v12.3.3). Fork:
+    // «quiero que se vea el video exactamente igual pero difuminado,
+    // a la vez que se reproduce. optimizalo mucho».
+    //
+    // So the glow is now the video itself, live: a 96x54 readback of
+    // the very TextureView showing the picture, ~20 times a second,
+    // drawn straight with no crossfade. Fork v12.3.5: «el video de
+    // fondo ya funciona bien, pero quiero que este mas difuminado no
+    // tan pixelado» — upscaling 96x54 straight to the whole screen
+    // left each source pixel a visible block. So the readback is
+    // first shrunk to 64x36 with filtering and box-blurred there
+    // (two separable passes, radius 3): the blur is baked into the
+    // tiny bitmap before it is ever upscaled, which is what makes
+    // it read as a soft glow instead of big soft-edged pixels, and
+    // it costs a few tens of thousands of operations on 2.3k
+    // pixels — no full-screen blur layer, no second decoder, the
+    // same adaptive interval, so the picture keeps its fluidity.
+    // A three-bitmap ring is written in place (blur and saturation
+    // baked in) and published. The interval adapts to what the
+    // readback actually costs on this phone, so the glow can never
+    // hitch the picture it mirrors: a slow readback simply samples
+    // less often.
+    val ambient by MusicVideoEngine.ambientFrame.collectAsStateWithLifecycle()
+    LaunchedEffect(view, rendered, playing) {
+        val target = view
+        if (target == null || !rendered || priority < 1) {
+            if (priority >= 1) MusicVideoEngine.publishAmbient(null)
+            return@LaunchedEffect
+        }
+        withContext(Dispatchers.Default) {
+            val readback = android.graphics.Bitmap.createBitmap(
+                96, 54, android.graphics.Bitmap.Config.ARGB_8888,
+            )
+            val ring = Array(3) {
+                android.graphics.Bitmap.createBitmap(
+                    64, 36, android.graphics.Bitmap.Config.ARGB_8888,
+                )
+            }
+            val shrinkPaint = android.graphics.Paint(
+                android.graphics.Paint.FILTER_BITMAP_FLAG,
+            )
+            val pixels = IntArray(64 * 36)
+            val blurred = IntArray(64 * 36)
+            var slot = 0
+            var intervalMs = 50L
+            while (isActive) {
+                val started = System.nanoTime()
+                val frame = runCatching { target.getBitmap(readback) }.getOrNull()
+                if (frame != null) {
+                    val bmp = ring[slot]
+                    android.graphics.Canvas(bmp).drawBitmap(
+                        frame, null,
+                        android.graphics.Rect(0, 0, bmp.width, bmp.height),
+                        shrinkPaint,
+                    )
+                    blurAndSaturateInPlace(bmp, 1.55f, pixels, blurred)
+                    MusicVideoEngine.publishAmbient(bmp.asImageBitmap())
+                    slot = (slot + 1) % ring.size
+                }
+                val tookMs = (System.nanoTime() - started) / 1_000_000L
+                // Aim for ~20fps; if the readback itself is slower,
+                // leave at least as much room again for the picture.
+                intervalMs = if (playing) {
+                    maxOf(50L, tookMs * 2).coerceAtMost(200L)
+                } else {
+                    500L
+                }
+                val wait = intervalMs - tookMs
+                if (wait > 0L) delay(wait)
+            }
+        }
+    }
+    DisposableEffect(videoId) {
+        onDispose { MusicVideoEngine.publishAmbient(null) }
+    }
+
+    Box(modifier, contentAlignment = Alignment.Center) {
+        if (priority >= 1) {
+            // The live blurred video itself, spilling outside the
+            // video box YouTube-style: measured at 190% and centred.
+            // No crossfade — it moves with the picture, frame for
+            // frame as sampled above.
+            val bitmap = ambient
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    // Smooth upscale of the tiny blurred sample: no
+                    // visible source pixels in the glow.
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier
+                        .layout { measurable, constraints ->
+                            val w = (constraints.maxWidth * 1.9f).roundToInt()
+                            val h = (constraints.maxHeight * 1.9f).roundToInt()
+                            val placeable = measurable.measure(
+                                Constraints.fixed(w.coerceAtLeast(1), h.coerceAtLeast(1)),
+                            )
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                placeable.place(
+                                    (constraints.maxWidth - w) / 2,
+                                    (constraints.maxHeight - h) / 2,
+                                )
+                            }
+                        }
+                        .fillMaxSize()
+                        .graphicsLayer { this.alpha = 0.95f * alpha },
+                )
+            }
+        }
         AndroidView(
             factory = { context ->
                 TextureView(context).apply {
@@ -750,7 +941,7 @@ internal fun AndroidMusicVideo(
             onRelease = { if (view === it) view = null },
             // The picture at its own shape: letterboxed into the bounds, or
             // overflowing them and cropped by the clip above.
-            modifier = Modifier.layout { measurable, constraints ->
+            modifier = Modifier.clipToBounds().layout { measurable, constraints ->
                 val width = constraints.maxWidth
                 val height = if (constraints.hasBoundedHeight) {
                     constraints.maxHeight
@@ -771,4 +962,76 @@ internal fun AndroidMusicVideo(
             },
         )
     }
+}
+
+
+/**
+ * Blur and saturation baked into a tiny ambient sample, pixel by
+ * pixel: two separable box-blur passes (radius 3, edges clamped),
+ * which together read as a gaussian, then the saturation lift.
+ * On a 64x36 sample this is a few tens of thousands of operations,
+ * done on the sampling thread — the glow arrives already soft, so
+ * nothing full-screen is ever blurred and the picture it mirrors
+ * keeps its fluidity.
+ */
+private fun blurAndSaturateInPlace(
+    bitmap: android.graphics.Bitmap,
+    saturation: Float,
+    pixels: IntArray,
+    blurred: IntArray,
+) {
+    val width = bitmap.width
+    val height = bitmap.height
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+    val radius = 3
+    val span = radius * 2 + 1
+    repeat(2) {
+        // Horizontal, pixels -> blurred.
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                var a = 0; var r = 0; var g = 0; var b = 0
+                for (k in -radius..radius) {
+                    val pixel = pixels[row + (x + k).coerceIn(0, width - 1)]
+                    a += android.graphics.Color.alpha(pixel)
+                    r += android.graphics.Color.red(pixel)
+                    g += android.graphics.Color.green(pixel)
+                    b += android.graphics.Color.blue(pixel)
+                }
+                blurred[row + x] = android.graphics.Color.argb(
+                    a / span, r / span, g / span, b / span,
+                )
+            }
+        }
+        // Vertical, blurred -> pixels.
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                var a = 0; var r = 0; var g = 0; var b = 0
+                for (k in -radius..radius) {
+                    val pixel = blurred[(y + k).coerceIn(0, height - 1) * width + x]
+                    a += android.graphics.Color.alpha(pixel)
+                    r += android.graphics.Color.red(pixel)
+                    g += android.graphics.Color.green(pixel)
+                    b += android.graphics.Color.blue(pixel)
+                }
+                pixels[y * width + x] = android.graphics.Color.argb(
+                    a / span, r / span, g / span, b / span,
+                )
+            }
+        }
+    }
+    for (i in pixels.indices) {
+        val pixel = pixels[i]
+        val r = android.graphics.Color.red(pixel)
+        val g = android.graphics.Color.green(pixel)
+        val b = android.graphics.Color.blue(pixel)
+        val grey = (0.299f * r + 0.587f * g + 0.114f * b)
+        val nr = (grey + (r - grey) * saturation).roundToInt().coerceIn(0, 255)
+        val ng = (grey + (g - grey) * saturation).roundToInt().coerceIn(0, 255)
+        val nb = (grey + (b - grey) * saturation).roundToInt().coerceIn(0, 255)
+        pixels[i] = android.graphics.Color.argb(
+            android.graphics.Color.alpha(pixel), nr, ng, nb,
+        )
+    }
+    bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
 }

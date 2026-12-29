@@ -413,7 +413,11 @@ class CrossfadeController(
         }?.toFloat() ?: 1f
 
         /** Hold the two beats in phase by nudging the incoming track's speed. */
-        val phaseLock = advanced && style.beatMatched
+        // Fork v12.1: phase-lock pulses changed the incoming track's speed
+        // over and over mid-blend and each AudioTrack parameter change
+        // stuttered ("pedorreo" on the incoming song). Clean entry wins
+        // over perfect phase: no nudges, stretch set once while silent.
+        val phaseLock = false
 
         /** Where in the blend the incoming player starts. */
         val inStartAt = style.inStartsAt.toFloat().coerceIn(0f, 0.9f)
@@ -1699,8 +1703,14 @@ class CrossfadeController(
         // the old sheen for a mix flag with no blend beside it, and would flash
         // it for a frame otherwise.
         publishBlend(out, into, force = true)
-        AppSettings.smartMixInProgress.value = isRealMix()
-        if (isRealMix()) publishMixView(out, into)
+        // Fork v12.5.3 : «el automix ya parece que no se marca
+        // en la linea de progreso ni indica Mezclando como antes».
+        // The fluid Automix (v12) keeps rates near 1.0 and falls back
+        // to a clean crossfade more often, so isRealMix() went false
+        // and the marker/label vanished. Any Automix blend marks the
+        // bar and says Mezclando, as before; audio untouched.
+        AppSettings.smartMixInProgress.value = smartFadeActive
+        if (smartFadeActive) publishMixView(out, into)
         // The bar fills to the end through the first half of the blend, which
         // would run straight over the marker for the transition now under way.
         AppSettings.smartTransitionWindow.value = null
@@ -3209,7 +3219,7 @@ class CrossfadeController(
          * already calls transparent, and over a pulse this short nobody hears
          * the tempo move — just the beats pulling together.
          */
-        const val NUDGE = 0.03f
+        const val NUDGE = 0.02f // Fork v11.5: gentler phase nudges
 
         /** Longest single nudge; anything left over is corrected on the next reading. */
         const val MAX_NUDGE_MS = 1_500L
@@ -3229,10 +3239,10 @@ class CrossfadeController(
          * Gradual drift below about 1% a beat reads as the groove, not as the
          * track changing speed.
          */
-        const val TEMPO_STEP_PER_BEAT = 0.0075
+        const val TEMPO_STEP_PER_BEAT = 0.02 // Fork v12.1: fewer speed changes = fewer stutters
 
         /** The ceiling on a phase-lock nudge stacked on a speed-up. */
-        const val MAX_TOTAL_SPEED_UP = 1.12
+        const val MAX_TOTAL_SPEED_UP = 1.10
 
         /** Close enough to the listener's own speed to call the ease done. */
         const val EASE_DONE = 1e-4

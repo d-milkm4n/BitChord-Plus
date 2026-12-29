@@ -1,6 +1,7 @@
 package com.music.bitchord.data.settings
 
 import com.music.bitchord.data.model.HomeLayout
+import com.music.bitchord.data.model.LockShortcut
 import com.music.bitchord.data.webdav.update
 import com.music.bitchord.ui.components.VideoThumbnails
 import com.music.bitchord.ui.haptics.HapticsSettings
@@ -66,6 +67,21 @@ fun AudioQuality.permits(kind: SourceKind): Boolean = when (this) {
  * PCM_FLOAT. Android may still route/resample it according to the selected
  * output device, which is why the player exposes the negotiated format.
  */
+/** Fork v7: lock screen clock size, or none at all. */
+enum class LockScreenClockMode { LARGE, COMPACT, HIDDEN }
+
+/** Fork v9: lock screen player material — iOS liquid glass, or Material You frosted. */
+enum class LockScreenStyle { LIQUID_GLASS, MATERIAL_YOU }
+
+/** Fork v11: the global interface style — player, Settings, nav bar. */
+enum class UiStyle { LIQUID_GLASS, MATERIAL_YOU }
+
+/** How an album's most played songs are marked beside their number. */
+enum class PopularMarkerMode { DOT, STAR, NONE }
+
+/** Fork v9: the system's Material You palette in the main app. */
+enum class MaterialYouColors { OFF, TEXT_ICONS, FULL }
+
 enum class OutputPcmMode(val label: String) {
     PCM_16("16-bit PCM"),
     FLOAT_32("32-bit float"),
@@ -508,6 +524,17 @@ object AppSettings {
     /** Karaoke's four levels (vocals, drums, bass, other), 1 as recorded and 0 as much out as the stems find. */
     val karaokeMix = MutableStateFlow(com.music.bitchord.ui.player.KaraokeMix())
 
+
+    /**
+     * Fork v7: bumped by the queue UI when the user scrolls near the bottom of
+     * the AutoPlay tail, so the service tops it back up instead of the list
+     * visibly ending. A counter, not a flag: each scroll-to-the-end is one ask.
+     */
+    val autoplayRefillRequests = MutableStateFlow(0)
+
+    /** Fork v7: bumped on every observed player touch; wakes the Best Part pill. */
+    val bestPartWake = MutableStateFlow(0)
+
     /** What Karaoke is doing, for the button; written by the playback service. */
     val karaokeStatus = MutableStateFlow(com.music.bitchord.ui.player.KaraokeStatus.Off)
     val themeMode = MutableStateFlow(ThemeMode.DARK)
@@ -550,8 +577,8 @@ object AppSettings {
     /** Bring the lock screen player up for a paused track too, not only one that is playing. */
     val lockScreenWhenPaused = MutableStateFlow(false)
 
-    /** The lock screen player's clock: one compact line, or the large stacked clock. */
-    val lockScreenLargeClock = MutableStateFlow(true)
+    /** The lock screen player's clock: large stacked, one compact line, or hidden (fork v7). */
+    val lockScreenClockMode = MutableStateFlow(LockScreenClockMode.LARGE)
 
     /** Play a track's Canvas or motion cover on the lock screen when it has one. */
     val lockScreenAnimatedArtwork = MutableStateFlow(true)
@@ -564,6 +591,50 @@ object AppSettings {
 
     /** Keep the screen on for as long as the lock screen player shows. */
     val lockScreenKeepAwake = MutableStateFlow(false)
+
+    /** Fork v9: liquid glass (the v8 look) or Material You frosted, clock included. */
+    val lockScreenStyle = MutableStateFlow(LockScreenStyle.LIQUID_GLASS)
+
+    /** Fork v12.5.3: [lockScreenStyle] as a Boolean for sharedUi. */
+    val lockMaterialYou = MutableStateFlow(false)
+
+    /**
+     * Fork v9: the four customisable lock slots — left and right of the
+     * transport row, and the two round buttons under the card. Defaults are
+     * exactly the v8 layout: star, lyrics (karaoke mic beside it), torch,
+     * open app.
+     */
+    val lockShortcutLeft = MutableStateFlow(LockShortcut.LIKE)
+    val lockShortcutRight = MutableStateFlow(LockShortcut.LYRICS)
+    val lockShortcutBottomLeft = MutableStateFlow(LockShortcut.FLASHLIGHT)
+    val lockShortcutBottomRight = MutableStateFlow(LockShortcut.OPEN_APP)
+
+    /** Fork v9: keep the screen on only while the lock screen shows lyrics. */
+    val lockScreenKeepAwakeLyrics = MutableStateFlow(false)
+
+    /** Fork v9: system Material You colours for texts/icons, or everywhere. */
+    val materialYouColors = MutableStateFlow(MaterialYouColors.OFF)
+
+    /**
+     * Fork v11: global style. MATERIAL_YOU frosts every glass surface
+     * with Material 3 colours instead of refracting; changing it also
+     * moves the lock screen to the same style (its own setting can then
+     * be put back by hand until the next global change).
+     */
+    val uiStyle = MutableStateFlow(UiStyle.LIQUID_GLASS)
+
+    /** Fork v11: hide the karaoke button on the lock screen. */
+    val lockHideKaraoke = MutableStateFlow(false)
+
+    /** Fork v11.2: like buttons wear a Spotify-style heart instead of the star. */
+    val likeHeart = MutableStateFlow(false)
+    val castIconGoogle = MutableStateFlow(false)
+
+    /** Fork v11: package per lock slot for CUSTOM_APP ("" = none). */
+    val lockSlotApps = MutableStateFlow(List(4) { "" })
+
+    /** Fork v9: bumped when lyrics open, so the stem model can warm up early. */
+    val karaokePrewarmRequests = MutableStateFlow(0)
 
     /** Freezes the main player's mesh gradient instead of letting it drift/crossfade. */
     val reduceAnimation = MutableStateFlow(false)
@@ -602,6 +673,31 @@ object AppSettings {
     /** Draws the BitChord mark at the top of a shared lyrics card. */
     val lyricsCardLogo = MutableStateFlow(true)
 
+    /** Draws the BitChord + mark under a shared story card. */
+    val storyCardLogo = MutableStateFlow(true)
+
+    /** Fork v12.5.3 : story card background — canvas (exported as video) by default (fork, v12.3.1), cover gradient the alternative. */
+    val storyCardCanvasBg = MutableStateFlow(true)
+
+    /** Fork v12.3.1 : story card + logo size, pinch-style, proportions kept. */
+    val storyCardScale = MutableStateFlow(1f)
+
+    /** Fork v12.5.2 : hide the nav bar tab labels, icons only. */
+    val hideNavLabels = MutableStateFlow(false)
+
+    /** Fork: hide the Spotify-style video badge / explicit badge. */
+    val hideVideoBadge = MutableStateFlow(false)
+    val hideExplicitBadge = MutableStateFlow(false)
+
+    /** Fork: dot (default), star or nothing on an album's popular tracks. */
+    val popularMarkerMode = MutableStateFlow(PopularMarkerMode.DOT)
+
+    /** Fork: show the album footer's extra information (date, tracks, label). */
+    val showAlbumExtraInfo = MutableStateFlow(true)
+
+    /** Fork v12.5.2 : tint the whole mini player pill with the song colour. */
+    val miniPlayerSongTint = MutableStateFlow(false)
+
     val showQueueHistory = MutableStateFlow(false)
 
     /** Swiping a song row plays it next instead of adding it to the end of the queue. */
@@ -639,6 +735,9 @@ object AppSettings {
     /** Home's Find Your Mood shelf. Explore's moods are a page the listener opened, so they stay. */
     val hideHomeMoods = MutableStateFlow(false)
 
+    /** Fork v12.3 : podcasts off the Home feed, chip included. */
+    val hideHomePodcasts = MutableStateFlow(false)
+
     /**
      * The listener's own order and visibility for Home's rows. An empty layout
      * is the default — the feed's own order, every row shown — and is what
@@ -672,6 +771,83 @@ object AppSettings {
     val glassPerformance = MutableStateFlow(false)
 
     /**
+     * Fork v7: the glass, tuned by the user. Surface opacity (factory 0.4, lower
+     * is more transparent) and backdrop blur in dp (factory 8, lower is less
+     * frosted). Bars, menus and frosted dialogs all map from these two.
+     */
+    val glassOpacity = MutableStateFlow(GLASS_OPACITY_DEFAULT)
+    val glassBlurDp = MutableStateFlow(GLASS_BLUR_DEFAULT_DP)
+
+    /**
+     * Fork v11.2: the lock screen's own Liquid Glass tuning, separate
+     * from the app glass above — card, round buttons and karaoke panel.
+     * Defaults reproduce the v11.1 look (card white 0.10, buttons black
+     * 0.16, 30dp blur).
+     */
+    val lockGlassOpacity = MutableStateFlow(GLASS_OPACITY_DEFAULT)
+    val lockGlassBlurDp = MutableStateFlow(LOCK_GLASS_BLUR_DEFAULT_DP)
+
+    /**
+     * Fork v12.5.1: the bokeh blur bands at the lock screen's ends
+     * (under the clock, and at the foot over a Canvas). The user can turn
+     * them off: with the glass very transparent they look wrong.
+     */
+    val lockEdgeBlur = MutableStateFlow(true)
+
+    /**
+     * Fork v12.5.3 : Material You gets its own tuning, equal in
+     * presence to the Liquid Glass sliders but different in kind, per
+     * Material 3: surface opacity, tint strength (how much of the
+     * colour that belongs there — the song's in the player/lock
+     * screen, the system's in menus — washes the surface) and tonal
+     * contrast (which surface-container level). No refraction, no
+     * blur slider: that is glass, this is tone. Lock screen has its
+     * own three, like the glass does.
+     */
+    val materialOpacity = MutableStateFlow(MATERIAL_OPACITY_DEFAULT)
+    val materialTint = MutableStateFlow(MATERIAL_TINT_DEFAULT)
+    val materialTone = MutableStateFlow(MATERIAL_TONE_DEFAULT)
+    val lockMaterialOpacity = MutableStateFlow(LOCK_MATERIAL_OPACITY_DEFAULT)
+    val lockMaterialTint = MutableStateFlow(LOCK_MATERIAL_TINT_DEFAULT)
+    val lockMaterialTone = MutableStateFlow(MATERIAL_TONE_DEFAULT)
+
+    /**
+     * Fork v12.3 : widgets renewed like the lock screen — own
+     * style (Liquid Glass / Material You), own sliders per style,
+     * queue lines on the tall widget, like/shuffle shortcuts.
+     */
+    val widgetStyle = MutableStateFlow(LockScreenStyle.LIQUID_GLASS)
+    val widgetGlassOpacity = MutableStateFlow(GLASS_OPACITY_DEFAULT)
+    val widgetGlassBlurDp = MutableStateFlow(GLASS_BLUR_DEFAULT_DP)
+    val widgetMaterialOpacity = MutableStateFlow(MATERIAL_OPACITY_DEFAULT)
+    val widgetMaterialTint = MutableStateFlow(MATERIAL_TINT_DEFAULT)
+    val widgetMaterialTone = MutableStateFlow(MATERIAL_TONE_DEFAULT)
+    val widgetShowQueue = MutableStateFlow(true)
+    val widgetShowLike = MutableStateFlow(true)
+    val widgetShowShuffle = MutableStateFlow(true)
+    /** Fork: Spotify Canvas frame / Apple animated artwork as widget background. */
+    val widgetCanvasBg = MutableStateFlow(false)
+    val widgetAnimatedArtBg = MutableStateFlow(false)
+    /**
+     * Fork v12.3.9: tint the small (4x1) widget with the song colour,
+     * like the mini player pill. v12.3.18: «elimina el interruptor y
+     * ponlo en slider en liquid glass de widgets, el tinte me refiero,
+     * igual que esta en material you» — a strength slider (0 = off)
+     * among the Liquid Glass widget sliders, like Material You's tint.
+     */
+    val widgetPillSongTint = MutableStateFlow(0f)
+
+    /**
+     * Fork 1.0.0 (87): Dani — «añade el slider de tinte de la caratula
+     * del album en la pantalla bloqueo liquid glass, exactamente como
+     * en los widgets». Same «Tinte», second slider; the lock card (and
+     * its buttons) take the sleeve's accent at this strength.
+     */
+    val lockPillSongTint = MutableStateFlow(0f)
+    /** Fork v12.3.16: cover behind the small widget; off = glass only over the wallpaper. */
+    val widgetPillCoverBg = MutableStateFlow(true)
+
+    /**
      * Blurs what scrolls under the status bar and the top controls, easing out
      * just below them, instead of fading it to the page colour. A Liquid Glass
      * option, honoured only while [liquidGlass] is on. Off by default: it costs
@@ -681,6 +857,13 @@ object AppSettings {
 
     /** Blurs unfocused lyric lines, keeping the active line sharp. */
     val lyricsBlur = MutableStateFlow(true)
+
+    /**
+     * Fork v7: the lyrics globe button opens the source picker (true, the fork's
+     * default — he never romanizes) or romanizes as upstream (false, with
+     * the picker on long-press).
+     */
+    val globeOpensLyricsSources = MutableStateFlow(true)
 
     /** Positive values delay synced lyrics; negative values bring them forward. */
     val lyricsOffsetMs = MutableStateFlow(0)
@@ -966,6 +1149,21 @@ object AppSettings {
      */
     val resonanceThresholdPercent = MutableStateFlow(DEFAULT_RESONANCE_THRESHOLD_PERCENT)
     val spotifySpdcToken = MutableStateFlow("")
+
+    /** Fork v11: Spotify playlists in Home and in search. Off by default. */
+    val spotifyInFeed = MutableStateFlow(false)
+
+    /** Fork v11.5 Smart Search: one search across YouTube, library and addons. */
+    val smartSearchUnified = MutableStateFlow(false)
+
+    /** Fork v11.5: Spotify-style Explore cards. Off = BitChord duotone. */
+    val exploreSpotify = MutableStateFlow(false)
+
+    /** Fork v11.5 Smart Search: optional Gemini key, encrypted at rest. */
+    val geminiApiKey = MutableStateFlow("")
+
+    /** Fork v12.1: Gemini on/off once configured; key survives off. */
+    val geminiEnabled = MutableStateFlow(true)
 
     // ── Discord Rich Presence ───────────────────────────────────────────
 
@@ -1321,11 +1519,43 @@ object AppSettings {
         keepScreenOn.value = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false)
         lockScreenPlayer.value = prefs.getBoolean(KEY_LOCK_SCREEN_PLAYER, false)
         lockScreenWhenPaused.value = prefs.getBoolean(KEY_LOCK_SCREEN_WHEN_PAUSED, false)
-        lockScreenLargeClock.value = prefs.getBoolean(KEY_LOCK_SCREEN_LARGE_CLOCK, true)
+        lockScreenClockMode.value = prefs.getString(KEY_LOCK_SCREEN_CLOCK_MODE, null)
+            ?.let { runCatching { LockScreenClockMode.valueOf(it) }.getOrNull() }
+            ?: if (prefs.getBoolean(KEY_LOCK_SCREEN_LARGE_CLOCK, true)) {
+                LockScreenClockMode.LARGE
+            } else {
+                LockScreenClockMode.COMPACT
+            }
         lockScreenAnimatedArtwork.value = prefs.getBoolean(KEY_LOCK_SCREEN_ANIMATED_ARTWORK, true)
         lockScreenTallArtwork.value = prefs.getBoolean(KEY_LOCK_SCREEN_TALL_ARTWORK, true)
         lockScreenQuickActions.value = prefs.getBoolean(KEY_LOCK_SCREEN_QUICK_ACTIONS, true)
         lockScreenKeepAwake.value = prefs.getBoolean(KEY_LOCK_SCREEN_KEEP_AWAKE, false)
+        lockScreenStyle.value = prefs.getString(KEY_LOCK_SCREEN_STYLE, null)
+            ?.let { runCatching { LockScreenStyle.valueOf(it) }.getOrNull() }
+            ?: LockScreenStyle.LIQUID_GLASS
+        lockMaterialYou.value = lockScreenStyle.value == LockScreenStyle.MATERIAL_YOU
+        lockShortcutLeft.value = lockShortcut(KEY_LOCK_SHORTCUT_LEFT, LockShortcut.LIKE)
+        lockShortcutRight.value = lockShortcut(KEY_LOCK_SHORTCUT_RIGHT, LockShortcut.LYRICS)
+        lockShortcutBottomLeft.value =
+            lockShortcut(KEY_LOCK_SHORTCUT_BOTTOM_LEFT, LockShortcut.FLASHLIGHT)
+        lockShortcutBottomRight.value =
+            lockShortcut(KEY_LOCK_SHORTCUT_BOTTOM_RIGHT, LockShortcut.OPEN_APP)
+        lockScreenKeepAwakeLyrics.value =
+            prefs.getBoolean(KEY_LOCK_SCREEN_KEEP_AWAKE_LYRICS, false)
+        materialYouColors.value = prefs.getString(KEY_MATERIAL_YOU_COLORS, null)
+            ?.let { runCatching { MaterialYouColors.valueOf(it) }.getOrNull() }
+            ?: MaterialYouColors.OFF
+        uiStyle.value = prefs.getString(KEY_UI_STYLE, null)
+            ?.let { runCatching { UiStyle.valueOf(it) }.getOrNull() }
+            ?: if (prefs.getBoolean(KEY_LIQUID_GLASS, false)) {
+                UiStyle.LIQUID_GLASS
+            } else {
+                UiStyle.MATERIAL_YOU
+            }
+        lockHideKaraoke.value = prefs.getBoolean(KEY_LOCK_HIDE_KARAOKE, false)
+        likeHeart.value = prefs.getBoolean(KEY_LIKE_HEART, false)
+        castIconGoogle.value = prefs.getBoolean(KEY_CAST_ICON_GOOGLE, false)
+        lockSlotApps.value = List(4) { prefs.getString(KEY_LOCK_SLOT_APP + it, "") ?: "" }
         reduceAnimation.value = prefs.getBoolean(KEY_REDUCE_ANIMATION, false)
         onboardingComplete.value = prefs.getBoolean(KEY_ONBOARDING_COMPLETE, false)
         highPerformanceMode.value = prefs.getBoolean(KEY_HIGH_PERFORMANCE_MODE, false)
@@ -1339,6 +1569,22 @@ object AppSettings {
         hideSongStatus.value = prefs.getBoolean(KEY_HIDE_SONG_STATUS, false)
         hideLyricsPreview.value = prefs.getBoolean(KEY_HIDE_LYRICS_PREVIEW, false)
         lyricsCardLogo.value = prefs.getBoolean(KEY_LYRICS_CARD_LOGO, true)
+        storyCardLogo.value = prefs.getBoolean(KEY_STORY_CARD_LOGO, true)
+        storyCardCanvasBg.value = prefs.getBoolean(KEY_STORY_CARD_CANVAS_BG, true)
+        storyCardScale.value = prefs.getFloat(KEY_STORY_CARD_SCALE, 1f).coerceIn(0.55f, 1.12f)
+        hideNavLabels.value = prefs.getBoolean(KEY_HIDE_NAV_LABELS, false)
+        hideVideoBadge.value = prefs.getBoolean(KEY_HIDE_VIDEO_BADGE, false)
+        hideExplicitBadge.value = prefs.getBoolean(KEY_HIDE_EXPLICIT_BADGE, false)
+        popularMarkerMode.value = prefs.getString(KEY_POPULAR_MARKER_MODE, null)
+            ?.let { runCatching { PopularMarkerMode.valueOf(it) }.getOrNull() }
+            // The old hide switch: hidden stays hidden, shown becomes the dot.
+            ?: if (prefs.getBoolean(KEY_HIDE_POPULAR_STAR, false)) {
+                PopularMarkerMode.NONE
+            } else {
+                PopularMarkerMode.DOT
+            }
+        showAlbumExtraInfo.value = prefs.getBoolean(KEY_SHOW_ALBUM_EXTRA_INFO, true)
+        miniPlayerSongTint.value = prefs.getBoolean(KEY_MINI_SONG_TINT, false)
         showQueueHistory.value = prefs.getBoolean(KEY_SHOW_QUEUE_HISTORY, false)
         swipeToPlayNext.value = prefs.getBoolean(KEY_SWIPE_TO_PLAY_NEXT, false)
         dontRepeatSuggestions.value = prefs.getBoolean(KEY_DONT_REPEAT_SUGGESTIONS, false)
@@ -1350,6 +1596,7 @@ object AppSettings {
         karaokeFeature.value = prefs.getBoolean(KEY_KARAOKE_FEATURE, false)
         hideHomeChips.value = prefs.getBoolean(KEY_HIDE_HOME_CHIPS, false)
         hideHomeMoods.value = prefs.getBoolean(KEY_HIDE_HOME_MOODS, false)
+        hideHomePodcasts.value = prefs.getBoolean(KEY_HIDE_HOME_PODCASTS, false)
         homeLayout.value = prefs.getString(KEY_HOME_LAYOUT, null)
             ?.let { stored ->
                 runCatching { homeLayoutJson.decodeFromString(HomeLayout.serializer(), stored) }.getOrNull()
@@ -1362,8 +1609,53 @@ object AppSettings {
         disableBlendEffects.value = prefs.getBoolean(KEY_DISABLE_BLEND_EFFECTS, false)
         liquidGlass.value = prefs.getBoolean(KEY_LIQUID_GLASS, false)
         glassPerformance.value = prefs.getBoolean(KEY_GLASS_PERFORMANCE, false)
+        glassOpacity.value = prefs.getFloat(KEY_GLASS_OPACITY, GLASS_OPACITY_DEFAULT)
+            .coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+        lockGlassOpacity.value = prefs.getFloat(KEY_LOCK_GLASS_OPACITY, GLASS_OPACITY_DEFAULT)
+            .coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+        lockGlassBlurDp.value = prefs.getFloat(KEY_LOCK_GLASS_BLUR_DP, LOCK_GLASS_BLUR_DEFAULT_DP)
+            .coerceIn(0f, LOCK_GLASS_BLUR_MAX_DP)
+        lockEdgeBlur.value = prefs.getBoolean(KEY_LOCK_EDGE_BLUR, true)
+        materialOpacity.value = prefs.getFloat(KEY_MATERIAL_OPACITY, MATERIAL_OPACITY_DEFAULT)
+            .coerceIn(MATERIAL_OPACITY_MIN, MATERIAL_OPACITY_MAX)
+        materialTint.value = prefs.getFloat(KEY_MATERIAL_TINT, MATERIAL_TINT_DEFAULT).coerceIn(0f, 1f)
+        materialTone.value = prefs.getFloat(KEY_MATERIAL_TONE, MATERIAL_TONE_DEFAULT).coerceIn(0f, 1f)
+        lockMaterialOpacity.value = prefs.getFloat(KEY_LOCK_MATERIAL_OPACITY, LOCK_MATERIAL_OPACITY_DEFAULT)
+            .coerceIn(MATERIAL_OPACITY_MIN, MATERIAL_OPACITY_MAX)
+        lockMaterialTint.value = prefs.getFloat(KEY_LOCK_MATERIAL_TINT, LOCK_MATERIAL_TINT_DEFAULT).coerceIn(0f, 1f)
+        lockMaterialTone.value = prefs.getFloat(KEY_LOCK_MATERIAL_TONE, MATERIAL_TONE_DEFAULT).coerceIn(0f, 1f)
+        widgetStyle.value = prefs.getString(KEY_WIDGET_STYLE, null)
+            ?.let { runCatching { LockScreenStyle.valueOf(it) }.getOrNull() }
+            ?: LockScreenStyle.LIQUID_GLASS
+        widgetGlassOpacity.value = prefs.getFloat(KEY_WIDGET_GLASS_OPACITY, GLASS_OPACITY_DEFAULT)
+            .coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+        widgetGlassBlurDp.value = prefs.getFloat(KEY_WIDGET_GLASS_BLUR_DP, GLASS_BLUR_DEFAULT_DP)
+            .coerceIn(0f, GLASS_BLUR_MAX_DP)
+        widgetMaterialOpacity.value = prefs.getFloat(KEY_WIDGET_MATERIAL_OPACITY, MATERIAL_OPACITY_DEFAULT)
+            .coerceIn(MATERIAL_OPACITY_MIN, MATERIAL_OPACITY_MAX)
+        widgetMaterialTint.value = prefs.getFloat(KEY_WIDGET_MATERIAL_TINT, MATERIAL_TINT_DEFAULT).coerceIn(0f, 1f)
+        widgetMaterialTone.value = prefs.getFloat(KEY_WIDGET_MATERIAL_TONE, MATERIAL_TONE_DEFAULT).coerceIn(0f, 1f)
+        widgetShowQueue.value = prefs.getBoolean(KEY_WIDGET_SHOW_QUEUE, true)
+        widgetShowLike.value = prefs.getBoolean(KEY_WIDGET_SHOW_LIKE, true)
+        widgetShowShuffle.value = prefs.getBoolean(KEY_WIDGET_SHOW_SHUFFLE, true)
+        widgetCanvasBg.value = prefs.getBoolean(KEY_WIDGET_CANVAS_BG, false)
+        widgetAnimatedArtBg.value = prefs.getBoolean(KEY_WIDGET_ANIMATED_ART_BG, false)
+        // v12.3.18 migration: the old switch on meant the fixed 0.38
+        // wash; that is exactly where the slider starts for him.
+        widgetPillSongTint.value = if (prefs.contains(KEY_WIDGET_PILL_SONG_TINT_STRENGTH)) {
+            prefs.getFloat(KEY_WIDGET_PILL_SONG_TINT_STRENGTH, 0f).coerceIn(0f, 1f)
+        } else if (prefs.getBoolean(KEY_WIDGET_PILL_SONG_TINT, false)) {
+            WIDGET_PILL_TINT_LEGACY
+        } else {
+            0f
+        }
+        widgetPillCoverBg.value = prefs.getBoolean(KEY_WIDGET_PILL_COVER_BG, true)
+        lockPillSongTint.value = prefs.getFloat(KEY_LOCK_PILL_SONG_TINT, 0f).coerceIn(0f, 1f)
+        glassBlurDp.value = prefs.getFloat(KEY_GLASS_BLUR_DP, GLASS_BLUR_DEFAULT_DP)
+            .coerceIn(0f, GLASS_BLUR_MAX_DP)
         progressiveBlur.value = prefs.getBoolean(KEY_PROGRESSIVE_BLUR, false)
         lyricsBlur.value = prefs.getBoolean(KEY_LYRICS_BLUR, true)
+        globeOpensLyricsSources.value = prefs.getBoolean(KEY_GLOBE_LYRICS_SOURCES, true)
         lyricsOffsetMs.value = prefs.getInt(KEY_LYRICS_OFFSET_MS, 0)
             .coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
         translationLanguage.value = prefs.getString(KEY_TRANSLATION_LANGUAGE, "").orEmpty()
@@ -1425,6 +1717,11 @@ object AppSettings {
             prefs.getInt(KEY_RESONANCE_THRESHOLD_PERCENT, DEFAULT_RESONANCE_THRESHOLD_PERCENT)
                 .coerceIn(MIN_RESONANCE_THRESHOLD_PERCENT, MAX_RESONANCE_THRESHOLD_PERCENT)
         spotifySpdcToken.value = secret(KEY_SPOTIFY_SPDC_TOKEN)
+        spotifyInFeed.value = prefs.getBoolean(KEY_SPOTIFY_IN_FEED, false)
+        smartSearchUnified.value = prefs.getBoolean(KEY_SMART_UNIFIED, false)
+        exploreSpotify.value = prefs.getBoolean(KEY_EXPLORE_SPOTIFY, false)
+        geminiApiKey.value = secret(KEY_GEMINI_API_KEY)
+        geminiEnabled.value = prefs.getBoolean(KEY_GEMINI_ENABLED, true)
         replayGenres.value = prefs.getBoolean(KEY_REPLAY_GENRES, true)
         filterNonMusicAudio.value = prefs.getBoolean(KEY_FILTER_NON_MUSIC_AUDIO, true)
         localMusicSort.value = readLocalMusicSort(KEY_LOCAL_MUSIC_SORT)
@@ -1798,6 +2095,7 @@ object AppSettings {
         prefs.edit().putFloat(key, clamped).apply()
     }
 
+
     fun setPlaybackSpeed(value: Float) {
         playbackSpeed.value = value
         prefs.edit().putFloat(KEY_SPEED, value).apply()
@@ -1833,9 +2131,9 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_LOCK_SCREEN_WHEN_PAUSED, value).apply()
     }
 
-    fun setLockScreenLargeClock(value: Boolean) {
-        lockScreenLargeClock.value = value
-        prefs.edit().putBoolean(KEY_LOCK_SCREEN_LARGE_CLOCK, value).apply()
+    fun setLockScreenClockMode(value: LockScreenClockMode) {
+        lockScreenClockMode.value = value
+        prefs.edit().putString(KEY_LOCK_SCREEN_CLOCK_MODE, value.name).apply()
     }
 
     fun setLockScreenAnimatedArtwork(value: Boolean) {
@@ -1856,6 +2154,94 @@ object AppSettings {
     fun setLockScreenKeepAwake(value: Boolean) {
         lockScreenKeepAwake.value = value
         prefs.edit().putBoolean(KEY_LOCK_SCREEN_KEEP_AWAKE, value).apply()
+    }
+
+    fun setLockScreenStyle(value: LockScreenStyle) {
+        lockScreenStyle.value = value
+        lockMaterialYou.value = value == LockScreenStyle.MATERIAL_YOU
+        prefs.edit().putString(KEY_LOCK_SCREEN_STYLE, value.name).apply()
+    }
+
+    private fun lockShortcut(key: String, fallback: LockShortcut): LockShortcut =
+        prefs.getString(key, null)
+            ?.let { runCatching { LockShortcut.valueOf(it) }.getOrNull() } ?: fallback
+
+    /**
+     * Fork v9: one slot changes; if another slot already held that action the
+     * two swap, so there are never duplicates to hunt down (NONE excepted —
+     * several empty slots are fine). The karaoke mic beside the lyrics slot
+     * is not a slot: it only stands down when a slot itself is KARAOKE.
+     */
+    fun setLockShortcut(slot: Int, value: LockShortcut) {
+        val flows = listOf(
+            lockShortcutLeft, lockShortcutRight,
+            lockShortcutBottomLeft, lockShortcutBottomRight,
+        )
+        val keys = listOf(
+            KEY_LOCK_SHORTCUT_LEFT, KEY_LOCK_SHORTCUT_RIGHT,
+            KEY_LOCK_SHORTCUT_BOTTOM_LEFT, KEY_LOCK_SHORTCUT_BOTTOM_RIGHT,
+        )
+        val previous = flows[slot].value
+        val editor = prefs.edit()
+        if (value != LockShortcut.NONE && value != LockShortcut.CUSTOM_APP) {
+            flows.forEachIndexed { other, flow ->
+                if (other != slot && flow.value == value) {
+                    flow.value = previous
+                    editor.putString(keys[other], previous.name)
+                }
+            }
+        }
+        flows[slot].value = value
+        editor.putString(keys[slot], value.name).apply()
+    }
+
+    fun setLockScreenKeepAwakeLyrics(value: Boolean) {
+        lockScreenKeepAwakeLyrics.value = value
+        prefs.edit().putBoolean(KEY_LOCK_SCREEN_KEEP_AWAKE_LYRICS, value).apply()
+    }
+
+    fun setUiStyle(value: UiStyle) {
+        uiStyle.value = value
+        // Both styles keep the floating bar's shape; the material is
+        // what changes. The lock screen follows the global change.
+        liquidGlass.value = true
+        lockScreenStyle.value = when (value) {
+            UiStyle.LIQUID_GLASS -> LockScreenStyle.LIQUID_GLASS
+            UiStyle.MATERIAL_YOU -> LockScreenStyle.MATERIAL_YOU
+        }
+        lockMaterialYou.value = lockScreenStyle.value == LockScreenStyle.MATERIAL_YOU
+        prefs.edit()
+            .putString(KEY_UI_STYLE, value.name)
+            .putBoolean(KEY_LIQUID_GLASS, true)
+            .putString(KEY_LOCK_SCREEN_STYLE, lockScreenStyle.value.name)
+            .apply()
+    }
+
+    fun setLockSlotApp(slot: Int, packageName: String) {
+        lockSlotApps.value = lockSlotApps.value.toMutableList().apply {
+            this[slot] = packageName
+        }
+        prefs.edit().putString(KEY_LOCK_SLOT_APP + slot, packageName).apply()
+    }
+
+    fun setLockHideKaraoke(value: Boolean) {
+        lockHideKaraoke.value = value
+        prefs.edit().putBoolean(KEY_LOCK_HIDE_KARAOKE, value).apply()
+    }
+
+    fun setLikeHeart(value: Boolean) {
+        likeHeart.value = value
+        prefs.edit().putBoolean(KEY_LIKE_HEART, value).apply()
+    }
+
+    fun setCastIconGoogle(value: Boolean) {
+        castIconGoogle.value = value
+        prefs.edit().putBoolean(KEY_CAST_ICON_GOOGLE, value).apply()
+    }
+
+    fun setMaterialYouColors(value: MaterialYouColors) {
+        materialYouColors.value = value
+        prefs.edit().putString(KEY_MATERIAL_YOU_COLORS, value.name).apply()
     }
 
     fun setThemeMode(value: ThemeMode) {
@@ -1916,6 +2302,52 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_LYRICS_CARD_LOGO, value).apply()
     }
 
+    fun setStoryCardLogo(value: Boolean) {
+        storyCardLogo.value = value
+        prefs.edit().putBoolean(KEY_STORY_CARD_LOGO, value).apply()
+    }
+
+    fun setStoryCardCanvasBg(value: Boolean) {
+        storyCardCanvasBg.value = value
+        prefs.edit().putBoolean(KEY_STORY_CARD_CANVAS_BG, value).apply()
+    }
+
+    fun setStoryCardScale(value: Float) {
+        val clamped = value.coerceIn(0.55f, 1.12f)
+        storyCardScale.value = clamped
+        prefs.edit().putFloat(KEY_STORY_CARD_SCALE, clamped).apply()
+    }
+
+    fun setHideNavLabels(value: Boolean) {
+        hideNavLabels.value = value
+        prefs.edit().putBoolean(KEY_HIDE_NAV_LABELS, value).apply()
+    }
+
+    fun setHideVideoBadge(value: Boolean) {
+        hideVideoBadge.value = value
+        prefs.edit().putBoolean(KEY_HIDE_VIDEO_BADGE, value).apply()
+    }
+
+    fun setHideExplicitBadge(value: Boolean) {
+        hideExplicitBadge.value = value
+        prefs.edit().putBoolean(KEY_HIDE_EXPLICIT_BADGE, value).apply()
+    }
+
+    fun setPopularMarkerMode(value: PopularMarkerMode) {
+        popularMarkerMode.value = value
+        prefs.edit().putString(KEY_POPULAR_MARKER_MODE, value.name).apply()
+    }
+
+    fun setShowAlbumExtraInfo(value: Boolean) {
+        showAlbumExtraInfo.value = value
+        prefs.edit().putBoolean(KEY_SHOW_ALBUM_EXTRA_INFO, value).apply()
+    }
+
+    fun setMiniPlayerSongTint(value: Boolean) {
+        miniPlayerSongTint.value = value
+        prefs.edit().putBoolean(KEY_MINI_SONG_TINT, value).apply()
+    }
+
     fun setShowQueueHistory(value: Boolean) {
         showQueueHistory.value = value
         prefs.edit().putBoolean(KEY_SHOW_QUEUE_HISTORY, value).apply()
@@ -1972,6 +2404,11 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_HIDE_HOME_MOODS, value).apply()
     }
 
+    fun setHideHomePodcasts(value: Boolean) {
+        hideHomePodcasts.value = value
+        prefs.edit().putBoolean(KEY_HIDE_HOME_PODCASTS, value).apply()
+    }
+
     /** Saves the listener's Home order and visibility. An empty layout restores the default. */
     fun setHomeLayout(layout: HomeLayout) {
         homeLayout.value = layout
@@ -2016,6 +2453,181 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_GLASS_PERFORMANCE, value).apply()
     }
 
+    fun setGlassOpacity(value: Float) {
+        val coerced = value.coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+        glassOpacity.value = coerced
+        prefs.edit().putFloat(KEY_GLASS_OPACITY, coerced).apply()
+    }
+
+    fun setGlassBlurDp(value: Float) {
+        val coerced = value.coerceIn(0f, GLASS_BLUR_MAX_DP)
+        glassBlurDp.value = coerced
+        prefs.edit().putFloat(KEY_GLASS_BLUR_DP, coerced).apply()
+    }
+
+    fun setLockGlassOpacity(value: Float) {
+        val coerced = value.coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+        lockGlassOpacity.value = coerced
+        prefs.edit().putFloat(KEY_LOCK_GLASS_OPACITY, coerced).apply()
+    }
+
+    fun setLockGlassBlurDp(value: Float) {
+        val coerced = value.coerceIn(0f, LOCK_GLASS_BLUR_MAX_DP)
+        lockGlassBlurDp.value = coerced
+        prefs.edit().putFloat(KEY_LOCK_GLASS_BLUR_DP, coerced).apply()
+    }
+
+    fun setLockEdgeBlur(value: Boolean) {
+        lockEdgeBlur.value = value
+        prefs.edit().putBoolean(KEY_LOCK_EDGE_BLUR, value).apply()
+    }
+
+    fun resetLockGlassTuning() {
+        setLockGlassOpacity(GLASS_OPACITY_DEFAULT)
+        setLockGlassBlurDp(LOCK_GLASS_BLUR_DEFAULT_DP)
+        setLockPillSongTint(0f)
+    }
+
+    fun setMaterialOpacity(value: Float) {
+        val coerced = value.coerceIn(MATERIAL_OPACITY_MIN, MATERIAL_OPACITY_MAX)
+        materialOpacity.value = coerced
+        prefs.edit().putFloat(KEY_MATERIAL_OPACITY, coerced).apply()
+    }
+
+    fun setMaterialTint(value: Float) {
+        val coerced = value.coerceIn(0f, 1f)
+        materialTint.value = coerced
+        prefs.edit().putFloat(KEY_MATERIAL_TINT, coerced).apply()
+    }
+
+    fun setMaterialTone(value: Float) {
+        val coerced = value.coerceIn(0f, 1f)
+        materialTone.value = coerced
+        prefs.edit().putFloat(KEY_MATERIAL_TONE, coerced).apply()
+    }
+
+    fun setLockMaterialOpacity(value: Float) {
+        val coerced = value.coerceIn(MATERIAL_OPACITY_MIN, MATERIAL_OPACITY_MAX)
+        lockMaterialOpacity.value = coerced
+        prefs.edit().putFloat(KEY_LOCK_MATERIAL_OPACITY, coerced).apply()
+    }
+
+    fun setLockMaterialTint(value: Float) {
+        val coerced = value.coerceIn(0f, 1f)
+        lockMaterialTint.value = coerced
+        prefs.edit().putFloat(KEY_LOCK_MATERIAL_TINT, coerced).apply()
+    }
+
+    fun setLockMaterialTone(value: Float) {
+        val coerced = value.coerceIn(0f, 1f)
+        lockMaterialTone.value = coerced
+        prefs.edit().putFloat(KEY_LOCK_MATERIAL_TONE, coerced).apply()
+    }
+
+    fun resetMaterialTuning() {
+        setMaterialOpacity(MATERIAL_OPACITY_DEFAULT)
+        setMaterialTint(MATERIAL_TINT_DEFAULT)
+        setMaterialTone(MATERIAL_TONE_DEFAULT)
+    }
+
+    fun resetLockMaterialTuning() {
+        setLockMaterialOpacity(LOCK_MATERIAL_OPACITY_DEFAULT)
+        setLockMaterialTint(LOCK_MATERIAL_TINT_DEFAULT)
+        setLockMaterialTone(MATERIAL_TONE_DEFAULT)
+    }
+
+    fun setWidgetStyle(value: LockScreenStyle) {
+        widgetStyle.value = value
+        prefs.edit().putString(KEY_WIDGET_STYLE, value.name).apply()
+    }
+
+    fun setWidgetGlassOpacity(value: Float) {
+        val coerced = value.coerceIn(GLASS_OPACITY_MIN, GLASS_OPACITY_MAX)
+        widgetGlassOpacity.value = coerced
+        prefs.edit().putFloat(KEY_WIDGET_GLASS_OPACITY, coerced).apply()
+    }
+
+    fun setWidgetGlassBlurDp(value: Float) {
+        val coerced = value.coerceIn(0f, GLASS_BLUR_MAX_DP)
+        widgetGlassBlurDp.value = coerced
+        prefs.edit().putFloat(KEY_WIDGET_GLASS_BLUR_DP, coerced).apply()
+    }
+
+    fun setWidgetMaterialOpacity(value: Float) {
+        val coerced = value.coerceIn(MATERIAL_OPACITY_MIN, MATERIAL_OPACITY_MAX)
+        widgetMaterialOpacity.value = coerced
+        prefs.edit().putFloat(KEY_WIDGET_MATERIAL_OPACITY, coerced).apply()
+    }
+
+    fun setWidgetMaterialTint(value: Float) {
+        val coerced = value.coerceIn(0f, 1f)
+        widgetMaterialTint.value = coerced
+        prefs.edit().putFloat(KEY_WIDGET_MATERIAL_TINT, coerced).apply()
+    }
+
+    fun setWidgetMaterialTone(value: Float) {
+        val coerced = value.coerceIn(0f, 1f)
+        widgetMaterialTone.value = coerced
+        prefs.edit().putFloat(KEY_WIDGET_MATERIAL_TONE, coerced).apply()
+    }
+
+    /** Fork v12.3.7 : factory reset for the widget sliders, both styles. */
+    fun resetWidgetTuning() {
+        setWidgetGlassOpacity(GLASS_OPACITY_DEFAULT)
+        setWidgetGlassBlurDp(GLASS_BLUR_DEFAULT_DP)
+        setWidgetMaterialOpacity(MATERIAL_OPACITY_DEFAULT)
+        setWidgetMaterialTint(MATERIAL_TINT_DEFAULT)
+        setWidgetMaterialTone(MATERIAL_TONE_DEFAULT)
+        setWidgetPillSongTint(0f)
+    }
+
+    fun setWidgetShowQueue(value: Boolean) {
+        widgetShowQueue.value = value
+        prefs.edit().putBoolean(KEY_WIDGET_SHOW_QUEUE, value).apply()
+    }
+
+    fun setWidgetShowLike(value: Boolean) {
+        widgetShowLike.value = value
+        prefs.edit().putBoolean(KEY_WIDGET_SHOW_LIKE, value).apply()
+    }
+
+    fun setWidgetShowShuffle(value: Boolean) {
+        widgetShowShuffle.value = value
+        prefs.edit().putBoolean(KEY_WIDGET_SHOW_SHUFFLE, value).apply()
+    }
+
+    fun setWidgetCanvasBg(value: Boolean) {
+        widgetCanvasBg.value = value
+        prefs.edit().putBoolean(KEY_WIDGET_CANVAS_BG, value).apply()
+    }
+
+    fun setWidgetAnimatedArtBg(value: Boolean) {
+        widgetAnimatedArtBg.value = value
+        prefs.edit().putBoolean(KEY_WIDGET_ANIMATED_ART_BG, value).apply()
+    }
+
+    fun setWidgetPillSongTint(value: Float) {
+        val coerced = value.coerceIn(0f, 1f)
+        widgetPillSongTint.value = coerced
+        prefs.edit().putFloat(KEY_WIDGET_PILL_SONG_TINT_STRENGTH, coerced).apply()
+    }
+
+    fun setLockPillSongTint(value: Float) {
+        val coerced = value.coerceIn(0f, 1f)
+        lockPillSongTint.value = coerced
+        prefs.edit().putFloat(KEY_LOCK_PILL_SONG_TINT, coerced).apply()
+    }
+
+    fun setWidgetPillCoverBg(value: Boolean) {
+        widgetPillCoverBg.value = value
+        prefs.edit().putBoolean(KEY_WIDGET_PILL_COVER_BG, value).apply()
+    }
+
+    fun resetGlassTuning() {
+        setGlassOpacity(GLASS_OPACITY_DEFAULT)
+        setGlassBlurDp(GLASS_BLUR_DEFAULT_DP)
+    }
+
     fun setProgressiveBlur(value: Boolean) {
         progressiveBlur.value = value
         prefs.edit().putBoolean(KEY_PROGRESSIVE_BLUR, value).apply()
@@ -2044,6 +2656,11 @@ object AppSettings {
     fun setLyricsBlur(value: Boolean) {
         lyricsBlur.value = value
         prefs.edit().putBoolean(KEY_LYRICS_BLUR, value).apply()
+    }
+
+    fun setGlobeOpensLyricsSources(value: Boolean) {
+        globeOpensLyricsSources.value = value
+        prefs.edit().putBoolean(KEY_GLOBE_LYRICS_SOURCES, value).apply()
     }
 
     fun setLyricsOffsetMs(value: Int) {
@@ -2282,6 +2899,32 @@ object AppSettings {
         prefs.edit().putString(KEY_LASTFM_ENDPOINT, value).apply()
     }
 
+    fun setExploreSpotify(value: Boolean) {
+        exploreSpotify.value = value
+        prefs.edit().putBoolean(KEY_EXPLORE_SPOTIFY, value).apply()
+    }
+
+    fun setSmartSearchUnified(value: Boolean) {
+        smartSearchUnified.value = value
+        prefs.edit().putBoolean(KEY_SMART_UNIFIED, value).apply()
+    }
+
+    fun setGeminiApiKey(value: String) {
+        geminiApiKey.value = value
+        putSecret(KEY_GEMINI_API_KEY, value)
+        if (value.isNotBlank()) setGeminiEnabled(true)
+    }
+
+    fun setGeminiEnabled(value: Boolean) {
+        geminiEnabled.value = value
+        prefs.edit().putBoolean(KEY_GEMINI_ENABLED, value).apply()
+    }
+
+    fun setSpotifyInFeed(value: Boolean) {
+        spotifyInFeed.value = value
+        prefs.edit().putBoolean(KEY_SPOTIFY_IN_FEED, value).apply()
+    }
+
     fun setSpotifySpdcToken(value: String) {
         spotifySpdcToken.value = value
         putSecret(KEY_SPOTIFY_SPDC_TOKEN, value)
@@ -2364,8 +3007,10 @@ object AppSettings {
     }
 
     fun setScrobbleDelayPercent(value: Float) {
-        scrobbleDelayPercent.value = value
-        prefs.edit().putFloat(KEY_SCROBBLE_DELAY_PERCENT, value).apply()
+        // Fork v12.3.8: the scrobble delay minimum is 3%.
+        val clamped = value.coerceIn(0.03f, 1.0f)
+        scrobbleDelayPercent.value = clamped
+        prefs.edit().putFloat(KEY_SCROBBLE_DELAY_PERCENT, clamped).apply()
     }
 
     fun setScrobbleDelaySeconds(value: Int) {
@@ -2790,6 +3435,7 @@ object AppSettings {
         KEY_RESONANCE_API_KEY,
         KEY_SPOTIFY_SPDC_TOKEN,
         KEY_PROXY_PASSWORD,
+        KEY_GEMINI_API_KEY,
     )
 
     /**
@@ -2891,10 +3537,23 @@ object AppSettings {
     private const val KEY_LOCK_SCREEN_PLAYER = "lock_screen_player"
     private const val KEY_LOCK_SCREEN_WHEN_PAUSED = "lock_screen_when_paused"
     private const val KEY_LOCK_SCREEN_LARGE_CLOCK = "lock_screen_large_clock"
+    private const val KEY_LOCK_SCREEN_CLOCK_MODE = "lock_screen_clock_mode"
     private const val KEY_LOCK_SCREEN_ANIMATED_ARTWORK = "lock_screen_animated_artwork"
     private const val KEY_LOCK_SCREEN_TALL_ARTWORK = "lock_screen_tall_artwork"
     private const val KEY_LOCK_SCREEN_QUICK_ACTIONS = "lock_screen_quick_actions"
     private const val KEY_LOCK_SCREEN_KEEP_AWAKE = "lock_screen_keep_awake"
+    private const val KEY_LOCK_SCREEN_STYLE = "lock_screen_style"
+    private const val KEY_LOCK_SHORTCUT_LEFT = "lock_shortcut_left"
+    private const val KEY_LOCK_SHORTCUT_RIGHT = "lock_shortcut_right"
+    private const val KEY_LOCK_SHORTCUT_BOTTOM_LEFT = "lock_shortcut_bottom_left"
+    private const val KEY_LOCK_SHORTCUT_BOTTOM_RIGHT = "lock_shortcut_bottom_right"
+    private const val KEY_LOCK_SCREEN_KEEP_AWAKE_LYRICS = "lock_screen_keep_awake_lyrics"
+    private const val KEY_MATERIAL_YOU_COLORS = "material_you_colors"
+    private const val KEY_UI_STYLE = "ui_style"
+    private const val KEY_LOCK_HIDE_KARAOKE = "lock_hide_karaoke"
+    private const val KEY_LIKE_HEART = "like_heart"
+    private const val KEY_CAST_ICON_GOOGLE = "cast_icon_google"
+    private const val KEY_LOCK_SLOT_APP = "lock_slot_app_"
     private const val KEY_CACHE_LIMIT = "audio_cache_limit_bytes"
     private const val KEY_REDUCE_ANIMATION = "reduce_animation"
     private const val KEY_ONBOARDING_COMPLETE = "onboarding_complete"
@@ -2907,6 +3566,16 @@ object AppSettings {
     private const val KEY_HIDE_SONG_STATUS = "hide_song_status"
     private const val KEY_HIDE_LYRICS_PREVIEW = "hide_lyrics_preview"
     private const val KEY_LYRICS_CARD_LOGO = "lyrics_card_logo"
+    private const val KEY_STORY_CARD_LOGO = "story_card_logo"
+    private const val KEY_STORY_CARD_CANVAS_BG = "story_card_canvas_bg"
+    private const val KEY_STORY_CARD_SCALE = "story_card_scale"
+    private const val KEY_HIDE_VIDEO_BADGE = "hide_video_badge"
+    private const val KEY_HIDE_EXPLICIT_BADGE = "hide_explicit_badge"
+    private const val KEY_HIDE_POPULAR_STAR = "hide_popular_star"
+    private const val KEY_POPULAR_MARKER_MODE = "popular_marker_mode"
+    private const val KEY_SHOW_ALBUM_EXTRA_INFO = "show_album_extra_info"
+    private const val KEY_HIDE_NAV_LABELS = "hide_nav_labels"
+    private const val KEY_MINI_SONG_TINT = "mini_player_song_tint"
     private const val KEY_SHOW_QUEUE_HISTORY = "show_queue_history"
     private const val KEY_SWIPE_TO_PLAY_NEXT = "swipe_to_play_next"
     private const val KEY_DONT_REPEAT_SUGGESTIONS = "dont_repeat_suggestions"
@@ -2919,13 +3588,61 @@ object AppSettings {
     private const val KEY_HIDE_HOME_CHIPS = "hide_home_chips"
     private const val KEY_HOME_LAYOUT = "home_layout"
     private const val KEY_HIDE_HOME_MOODS = "hide_home_moods"
+    private const val KEY_HIDE_HOME_PODCASTS = "hide_home_podcasts"
     private const val KEY_SQUARE_VIDEO_THUMBNAILS = "square_video_thumbnails"
     private const val KEY_SMART_VERSION_ALIGNMENT = "smart_version_alignment"
     private const val KEY_REDUCE_BLUR = "reduce_dynamic_blur"
     private const val KEY_DISABLE_BLEND_EFFECTS = "disable_blend_effects"
     private const val KEY_LIQUID_GLASS = "liquid_glass"
     private const val KEY_GLASS_PERFORMANCE = "glass_performance"
+    private const val KEY_GLASS_OPACITY = "glass_opacity"
+    private const val KEY_GLASS_BLUR_DP = "glass_blur_dp"
+    private const val KEY_LOCK_GLASS_OPACITY = "lock_glass_opacity"
+    private const val KEY_LOCK_GLASS_BLUR_DP = "lock_glass_blur_dp"
+    private const val KEY_MATERIAL_OPACITY = "material_opacity"
+    private const val KEY_MATERIAL_TINT = "material_tint"
+    private const val KEY_MATERIAL_TONE = "material_tone"
+    private const val KEY_LOCK_MATERIAL_OPACITY = "lock_material_opacity"
+    private const val KEY_LOCK_MATERIAL_TINT = "lock_material_tint"
+    private const val KEY_LOCK_MATERIAL_TONE = "lock_material_tone"
+    private const val KEY_WIDGET_STYLE = "widget_style"
+    private const val KEY_WIDGET_GLASS_OPACITY = "widget_glass_opacity"
+    private const val KEY_WIDGET_GLASS_BLUR_DP = "widget_glass_blur_dp"
+    private const val KEY_WIDGET_MATERIAL_OPACITY = "widget_material_opacity"
+    private const val KEY_WIDGET_MATERIAL_TINT = "widget_material_tint"
+    private const val KEY_WIDGET_MATERIAL_TONE = "widget_material_tone"
+    private const val KEY_WIDGET_SHOW_QUEUE = "widget_show_queue"
+    private const val KEY_WIDGET_CANVAS_BG = "widget_canvas_bg"
+    private const val KEY_WIDGET_ANIMATED_ART_BG = "widget_animated_art_bg"
+    private const val KEY_WIDGET_SHOW_LIKE = "widget_show_like"
+    private const val KEY_WIDGET_SHOW_SHUFFLE = "widget_show_shuffle"
+    private const val KEY_WIDGET_PILL_SONG_TINT = "widget_pill_song_tint"
+    private const val KEY_WIDGET_PILL_SONG_TINT_STRENGTH = "widget_pill_song_tint_strength"
+    private const val KEY_LOCK_PILL_SONG_TINT = "lock_pill_song_tint_strength"
+    /** The fixed wash the pre-v12.3.18 switch applied. */
+    const val WIDGET_PILL_TINT_LEGACY = 0.38f
+    private const val KEY_WIDGET_PILL_COVER_BG = "widget_pill_cover_bg"
+    private const val KEY_LOCK_EDGE_BLUR = "lock_edge_blur"
+    const val LOCK_GLASS_BLUR_DEFAULT_DP = 30f
+    const val LOCK_GLASS_BLUR_MAX_DP = 48f
+    const val GLASS_OPACITY_DEFAULT = 0.4f
+    // the user, 12.3: defaults reproduce the pre-slider Material You
+    // look he already liked — app fill was surfaceContainerHigh at
+    // alpha 0.62 with no tint wash; lock card was container 0.36 +
+    // primary wash 0.22 (opacity 0.65 x 0.55, tint 0.40 x 0.55).
+    const val MATERIAL_OPACITY_DEFAULT = 0.62f
+    const val MATERIAL_OPACITY_MIN = 0.45f
+    const val MATERIAL_OPACITY_MAX = 1f
+    const val MATERIAL_TINT_DEFAULT = 0f
+    const val MATERIAL_TONE_DEFAULT = 0.66f
+    const val LOCK_MATERIAL_OPACITY_DEFAULT = 0.65f
+    const val LOCK_MATERIAL_TINT_DEFAULT = 0.40f
+    const val GLASS_OPACITY_MIN = 0.05f
+    const val GLASS_OPACITY_MAX = 0.8f
+    const val GLASS_BLUR_DEFAULT_DP = 8f
+    const val GLASS_BLUR_MAX_DP = 24f
     private const val KEY_PROGRESSIVE_BLUR = "progressive_blur"
+    private const val KEY_GLOBE_LYRICS_SOURCES = "globe_lyrics_sources"
     private const val KEY_LYRICS_BLUR = "lyrics_blur"
     private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
     private const val KEY_TRANSLATION_LANGUAGE = "translation_language"
@@ -2995,6 +3712,11 @@ object AppSettings {
     private const val KEY_RESONANCE_PRIMARY_ARTIST_ONLY = "resonance_primary_artist_only"
     private const val KEY_RESONANCE_THRESHOLD_PERCENT = "resonance_threshold_percent"
     private const val KEY_SPOTIFY_SPDC_TOKEN = "spotify_spdc_token"
+    private const val KEY_SPOTIFY_IN_FEED = "spotify_in_feed"
+    private const val KEY_SMART_UNIFIED = "smart_search_unified"
+    private const val KEY_EXPLORE_SPOTIFY = "explore_spotify_style"
+    private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+    private const val KEY_GEMINI_ENABLED = "gemini_enabled"
 
     private const val KEY_DISCORD_USERNAME = "discord_username"
     private const val KEY_DISCORD_NAME = "discord_name"

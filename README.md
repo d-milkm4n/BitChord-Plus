@@ -132,8 +132,7 @@ giving up, it buffers smartly and lets you sing with the full band.
   hide the video and explicit badges.
 - Popular-track marker next to an album's most-played tracks —
   Apple Music-style dot, star, or none; your choice in Settings.
-- Apple Music animated covers in the album view (never Canvas
-  there), and a song-colour tint for the mini player.
+- Apple Music animated covers in the album view, and a song-colour tint for the mini player.
 
 ### 🎬 Video, ambience and polish
 - The player background becomes the video itself, blurred live and

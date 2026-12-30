@@ -1,0 +1,1 @@
+First public release of BitChord + 1.0.0: real-stem karaoke on any phone, Liquid Glass or Material You, better widgets and lock screen, smoother automix, Smart Search, official-video and popular-track badges, Stories sharing, Google Drive backup and one-tap import from the original BitChord.

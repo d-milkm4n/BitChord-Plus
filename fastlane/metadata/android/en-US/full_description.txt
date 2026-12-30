@@ -1,0 +1,16 @@
+BitChord + is an unofficial GPLv3 fork of BitChord by TeamBitChord (all credit to them; it installs alongside the original).
+
+It started because karaoke on my Pixel kept falling back to vocals-only: instead of a speed gate, it buffers ahead and caches real stems on disk, so real-stem karaoke works on slower phones too.
+
+It also adds:
+* Liquid Glass or Material You style switch with equal sliders
+* Better widgets and a customizable lock screen
+* Smoother automix and Smart Search
+* Official-video and popular-track badges
+* Sharing songs and albums to Stories as video
+* Google Drive backup (optional, app-private folder)
+* One-tap import of downloads from the original app
+
+Website: https://d-milkm4n.github.io/BitChord-Plus/
+Source: https://github.com/d-milkm4n/BitChord-Plus
+Community: https://discord.gg/reuPGdHFR

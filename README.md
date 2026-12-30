@@ -46,6 +46,10 @@ falls back to vocals-only and hides the instruments. BitChord +
 was born on a Pixel 8 Pro that measured 0.81× real time: instead of
 giving up, it buffers smartly and lets you sing with the full band.
 
+<p align="center">
+  <img src="assets/announcement.svg" alt="BitChord + — Karaoke with real stems, on any phone" />
+</p>
+
 ## What's added
 
 ### 🎤 Karaoke with real stems, on any phone
